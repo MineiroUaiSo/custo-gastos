@@ -97,7 +97,7 @@ body{overflow-x:hidden}
 .donut-wrap{display:grid;place-items:center;position:relative}
 .donut{width:100%;max-width:230px}
 .donut text{font-family:var(--font)}
-.legend{display:grid;gap:10px;margin-top:18px}
+.legend{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:18px}
 .lg{display:flex;align-items:center;gap:10px;font-size:13px}
 .lg .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
 .lg .p{color:var(--ink-2);font-size:12px;font-weight:700;width:52px;text-align:right}
@@ -205,6 +205,9 @@ body{overflow-x:hidden}
   .modal .acts{flex-direction:column-reverse}
   .modal .acts .btn{width:100%}
   .cc{flex-basis:78%}
+  .cat .chev{display:none}
+  .cat .t b{white-space:normal}
+  .lg .p{width:46px}
 }
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
