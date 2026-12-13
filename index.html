@@ -140,6 +140,10 @@ body{overflow-x:hidden}
 .empty .i{font-size:28px;color:var(--ink-3)}
 .empty b{color:var(--ink);font-size:15px}
 
+.note{display:flex;gap:12px;margin-top:16px;padding:16px 18px;border-radius:var(--r);background:#fff8e6;border:1px solid #f4dfa0;color:#6b4a06;font-size:13.5px;line-height:1.5}
+.note .i{font-size:20px;color:#c27803;margin-top:2px}
+.note b{display:block;margin-bottom:2px;color:#5a3c02}
+
 /* Credit-card strip */
 .cc-strip{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 26px;margin:0 -2px;scroll-snap-type:x mandatory;scrollbar-width:thin}
 .cc{flex:0 0 250px;height:150px;border-radius:20px;padding:18px;color:#fff;position:relative;display:flex;flex-direction:column;justify-content:space-between;scroll-snap-align:start;overflow:hidden;background:var(--g);box-shadow:0 18px 30px -16px rgba(10,26,63,.55)}
@@ -268,35 +272,37 @@ const CARD_GRAD = [
 /* ---------- Dados ---------- */
 const KEY='financas_dr_pages_v1', HKEY='financas_dr_pages_history_v1';
 const INITIAL = {
-  v: 2,
-  accountBalance: 0,
-  expectedRevenue: 10101,
+  v: 3,
+  accountBalance: 3000,
+  expectedRevenue: 15400,
   sections: [
-    {id:'section-pj',title:'Despesas Empresariais (PJ)',icon:'briefcase',items:[
+    {id:'section-pj',title:'Despesas Empresariais (PJ)',icon:'briefcase',
+     note:{title:'Dica de Gestão PJ (Fator R)',text:'O DAS atual de R$ 891,38 considera a alíquota reduzida de 6%. Caso seu faturamento mensal varie, confirme com seu contador o ajuste do Pró-labore para evitar tributação em 15,5%.'},
+     items:[
       {id:'pj-1',name:'Honorário do Contador',value:405},
       {id:'pj-2',name:'DAS (Imposto Médio 6%)',value:891.38},
-      {id:'pj-3',name:'INSS Pró-labore (Empresa)',value:330},
-      {id:'pj-4',name:'Taxas Municipais / Licenças',value:0}]},
-    {id:'section-car',title:'Veículo (Arrizo 6 Pro)',icon:'car',items:[
-      {id:'car-1',name:'Parcela Financiamento',value:2735.67},
-      {id:'car-2',name:'Gasolina (Deslocamentos)',value:450},
-      {id:'car-3',name:'Manutenção / Revisão (Reserva)',value:100},
-      {id:'car-4',name:'Lavagem',value:70}]},
+      {id:'pj-3',name:'INSS Pró-labore (Empresa)',value:568}]},
+    {id:'section-car',title:'Custos com Veículo (Arrizo 6 Pro)',icon:'car',items:[
+      {id:'car-1',name:'Gasolina (Deslocamentos)',value:360},
+      {id:'car-2',name:'Manutenção / Revisão (Reserva)',value:100}]},
     {id:'section-debts',title:'Dívidas e Renegociações',icon:'alert',items:[
-      {id:'debt-1',name:'Financiamento Estudantil',value:1642.57},
-      {id:'debt-2',name:'Renegociação Nubank',value:84.5},
-      {id:'debt-3',name:'Renegociação PicPay',value:18.17}]},
-    {id:'section-studies',title:'Estudos',icon:'grad',items:[
-      {id:'study-1',name:'IFH',value:3500}]},
+      {id:'debt-1',name:'Papai',value:4000},
+      {id:'debt-2',name:'Flores tios',value:70}]},
     {id:'section-cards',title:'Cartões',icon:'credit-card',items:[
-      {id:'card-1',name:'BB',value:1690.06},
-      {id:'card-2',name:'BrasilCard',value:418.31},
-      {id:'card-3',name:'BV',value:705.13},
-      {id:'card-4',name:'Cartão Compartilhado',value:1000}]},
+      {id:'card-1',name:'BB',value:2389.75},
+      {id:'card-2',name:'BrasilCard',value:141.09},
+      {id:'card-3',name:'BV',value:3689.69},
+      {id:'card-4',name:'Sicoob empresa',value:7176.87},
+      {id:'card-5',name:'Sicoob PF',value:6492.75},
+      {id:'card-6',name:'Unicred',value:556.55},
+      {id:'card-7',name:'Cartão Compartilhado',value:1000}]},
     {id:'section-fixed',title:'Fixos',icon:'home',items:[
-      {id:'fixed-1',name:'Água',value:55},
-      {id:'fixed-2',name:'Luz',value:130},
-      {id:'fixed-3',name:'Aluguel',value:1518}]}
+      {id:'fixed-1',name:'Água',value:100},
+      {id:'fixed-2',name:'Luz',value:62.32},
+      {id:'fixed-3',name:'Aluguel',value:2367.5},
+      {id:'fixed-4',name:'Internet',value:60},
+      {id:'fixed-5',name:'Plano celular',value:64},
+      {id:'fixed-6',name:'Cartão compartilhado',value:1000}]}
   ]
 };
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -308,10 +314,9 @@ const normalize = d => { d.accountBalance=Number(d.accountBalance)||0; d.expecte
   return d; };
 let data = load(KEY, null);
 data = (data && Array.isArray(data.sections)) ? normalize(data) : clone(INITIAL);
-if ((data.v||1) < 2) { // migração única: não recria o item se o usuário apagá-lo depois
-  const cs = data.sections.find(s=>s.id==='section-cards') || data.sections.find(s=>s.icon==='credit-card');
-  if (cs && !cs.items.some(i=>i.id==='card-4' || /compartilhad/i.test(i.name))) cs.items.push({id:'card-4',name:'Cartão Compartilhado',value:1000});
-  data.v = 2;
+if ((data.v||1) < 3) { // atualização de valores: guarda cópia dos dados antigos e carrega os novos
+  try { localStorage.setItem(KEY+'_backup', JSON.stringify(data)); } catch(e){}
+  data = clone(INITIAL);
 }
 let history = load(HKEY, []); if (!Array.isArray(history)) history = [];
 let view = 'overview';
@@ -473,7 +478,8 @@ function area(s){
         <button class="btn solid" data-action="add-item" data-s="${s.id}">${ic('plus')} Adicionar item</button>
         <button class="btn dangerous" data-action="del-section" data-s="${s.id}">${ic('trash')} Excluir categoria</button>
       </div>
-    </section></div>`;
+    </section>
+    ${s.note?`<div class="note">${ic('alert')}<div><b>${esc(s.note.title)}</b>${esc(s.note.text)}</div></div>`:''}</div>`;
 }
 
 function historyView(){
@@ -543,7 +549,7 @@ function act(a, el){
       const blob=new Blob([JSON.stringify({data,history},null,2)],{type:'application/json'}), a2=document.createElement('a');
       a2.href=URL.createObjectURL(blob); a2.download=`financas-dr-${new Date().toISOString().slice(0,10)}.json`; a2.click(); setTimeout(()=>URL.revokeObjectURL(a2.href),1000); toast('Backup exportado'); break; }
     case 'import': $('#importer').click(); break;
-    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); data.v=2; if(Array.isArray(pendingImport.history)) history=pendingImport.history; pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
+    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); data.v=3; if(Array.isArray(pendingImport.history)) history=pendingImport.history; pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
   }
 }
 document.addEventListener('click', e=>{
