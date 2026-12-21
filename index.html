@@ -217,6 +217,18 @@ body{overflow-x:hidden}
 .tv b{font-size:13.5px;white-space:nowrap}
 .tv small{font-size:11.5px;color:var(--ink-3);white-space:nowrap}
 .mrow .ml{font-weight:700;font-size:14.5px}
+.mchips{display:flex;gap:8px;overflow-x:auto;margin:6px 0 10px;padding-bottom:4px;scrollbar-width:none}
+.mchips::-webkit-scrollbar{display:none}
+.mchip{padding:10px 14px;border-radius:12px;background:#eef1f8;color:var(--ink-2);font-weight:700;font-size:13px;min-height:44px;white-space:nowrap}
+.mchip.on{background:var(--ink);color:#fff}
+.xrow{display:grid;grid-template-columns:minmax(0,1fr) 150px 160px 44px;gap:8px;align-items:center;padding:6px 0;border-top:1px solid var(--line)}
+.xrow:first-child{border-top:0}
+.xn{display:flex;align-items:center;gap:8px;min-width:0}
+.xn .name{border:1px solid transparent;border-radius:10px;padding:10px;background:transparent;outline:0;font-size:16px;font-weight:600;width:100%;min-width:0}
+.xn .name:hover{border-color:var(--line)}
+.xn .name:focus{background:#fff;border-color:#8fb0f7;box-shadow:0 0 0 3px #e8f0ff}
+.rep.out{background:#fff0f3;color:var(--neg)}
+.rep.inn{background:#e8f7f0;color:var(--pos)}
 
 /* Credit-card strip */
 .cc-strip{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 26px;margin:0 -2px;scroll-snap-type:x mandatory;scrollbar-width:thin}
@@ -286,6 +298,8 @@ body{overflow-x:hidden}
   .dn b{white-space:normal;overflow:visible}
   .mrow{grid-template-columns:84px minmax(0,1fr) 44px}
   .mrow .ml{grid-column:1/-1}
+  .xrow{grid-template-columns:126px minmax(0,1fr) 44px}
+  .xrow .xn{grid-column:1/-1}
   .prow{grid-template-columns:minmax(0,1fr) 124px;padding-left:10px}
   .row .mwrap input{text-align:left;font-size:17px}
   .area-total{margin-left:0;text-align:left;width:100%}
@@ -370,7 +384,9 @@ const INITIAL = {
       {id:'m2',income:25800,day:30},
       {id:'m3',income:24000,day:30}],
     projected: {'card-3':689,'card-4':900,'card-5':0,'card-6':900},
-    repeat: {'debt-1':false,'card-8':false}
+    repeat: {'debt-1':false,'card-8':false},
+    over: {},
+    extras: []
   },
   sections: [
     {id:'section-pj',title:'Despesas Empresariais (PJ)',icon:'briefcase',
@@ -422,7 +438,9 @@ const normalize = d => { d.accountBalance=Number(d.accountBalance)||0; d.expecte
   d.forecast = (f && typeof f==='object') ? {rate:Math.max(0,Number(f.rate)||0),
     months:(Array.isArray(f.months)?f.months:[]).filter(m=>m&&typeof m==='object').map(m=>({id:m.id||uid('m'),income:Number(m.income)||0,day:Math.min(31,Math.max(1,parseInt(m.day,10)||30))})),
     projected:(f.projected&&typeof f.projected==='object')?f.projected:{},
-    repeat:(f.repeat&&typeof f.repeat==='object')?f.repeat:{}} : clone(INITIAL.forecast);
+    repeat:(f.repeat&&typeof f.repeat==='object')?f.repeat:{},
+    over:(f.over&&typeof f.over==='object')?f.over:{},
+    extras:(Array.isArray(f.extras)?f.extras:[]).filter(x=>x&&typeof x==='object').map(x=>({id:x.id||uid('x'),date:dueNorm(x.date),label:String(x.label??''),amount:Math.max(0,Number(x.amount)||0),type:x.type==='in'?'in':'out'}))} : clone(INITIAL.forecast);
   return d; };
 let data = load(KEY, null);
 data = (data && Array.isArray(data.sections)) ? normalize(data) : clone(INITIAL);
@@ -654,34 +672,40 @@ const projVal = i => { const p=data.forecast.projected; return (p && Object.prot
 const repeatOf = i => { const r=data.forecast.repeat; return !(r && Object.prototype.hasOwnProperty.call(r,i.id)) || !!r[i.id]; };
 const r2 = n => Math.round(n*100)/100;
 function forecastCalc(){
-  const f=data.forecast, rate=(Number(f.rate)||0)/100, today=startOfToday(), cur=ymOf(today);
+  const f=data.forecast, rate=(Number(f.rate)||0)/100, today=startOfToday(), cur=ymOf(today), ov=f.over||{};
   const rt=(rate*100).toFixed(2).replace('.',',')+'%';
-  let bal=Number(data.accountBalance)||0; const events=[], months=[];
+  let bal=Number(data.accountBalance)||0; const events=[], months=[], lines=[];
   for(let k=0;k<=f.months.length;k++){
-    const base=new Date(today.getFullYear(),today.getMonth()+k,1), y=base.getFullYear(), mo=base.getMonth(), bym=ymOf(base), ev=[];
+    const base=new Date(today.getFullYear(),today.getMonth()+k,1), y=base.getFullYear(), mo=base.getMonth(), bym=ymOf(base), ev=[]; lines[k]=[];
     // recebimento
     if(k===0){ const rd=parseISO(data.revenueDate), v=Number(data.expectedRevenue)||0;
       if(v>0) ev.push({date:(rd&&ymOf(rd)===cur)?(rd<today?today:rd):today,label:'Faturamento esperado',amount:v,kind:'in'}); }
     else { const m=f.months[k-1]; if(m.income>0) ev.push({date:clampDay(y,mo,m.day),label:'Recebimento',amount:m.income,kind:'in'}); }
-    // despesas
+    // despesas das contas
     let lump=0;
     data.sections.forEach(sc=>sc.items.forEach(i=>{
       const v=Number(i.value)||0, d=parseISO(i.due);
-      if(!d){ lump+= k===0 ? v : projVal(i); return; }
-      const md=ymOf(d);
-      if(k===0){ if(md<=cur&&v>0) ev.push({date:d<today?today:d,label:i.name,amount:-v,kind:'out'}); }
-      else if(md===bym){ if(v>0) ev.push({date:d,label:i.name,amount:-v,kind:'out'}); }
-      else if(md<bym&&repeatOf(i)){ const pv=projVal(i); if(pv>0) ev.push({date:clampDay(y,mo,d.getDate()),label:i.name+' (mensal)',amount:-pv,kind:'out'}); }
+      if(k===0){ if(!d) lump+=v; else if(ymOf(d)<=cur&&v>0) ev.push({date:d<today?today:d,label:i.name,amount:-v,kind:'out'}); return; }
+      let def=null, date=null, tag='';
+      if(!d) def=projVal(i);
+      else { const md=ymOf(d); if(md===bym){ def=v; date=d; } else if(md<bym&&repeatOf(i)){ def=projVal(i); date=clampDay(y,mo,d.getDate()); tag=' (mensal)'; } }
+      if(def===null) return;
+      const key=i.id+'|'+bym, has=Object.prototype.hasOwnProperty.call(ov,key), amt=has?(Number(ov[key])||0):def;
+      lines[k].push({id:i.id,name:i.name,date,amount:amt,def,over:has,ym:bym});
+      if(!d) lump+=amt; else if(amt>0) ev.push({date,label:i.name+tag,amount:-amt,kind:'out'});
     }));
     if(lump>0) ev.push({date:clampDay(y,mo,31),label:'Itens sem data (fim do mês)',amount:-r2(lump),kind:'lump'});
+    // lançamentos extras
+    (f.extras||[]).forEach(x=>{ const d=parseISO(x.date), a=Number(x.amount)||0; if(!d||ymOf(d)!==bym||!a) return;
+      ev.push({date:(k===0&&d<today)?today:d,label:x.label||'Lançamento extra',amount:x.type==='in'?a:-a,kind:x.type==='in'?'in':'out'}); });
     ev.sort((a,b)=>a.date-b.date||(a.kind==='in'?-1:0)-(b.kind==='in'?-1:0));
     const opening=bal; let interest=0, income=0, expenses=0;
     if(k>=1&&bal<0){ interest=r2(-bal*rate); ev.unshift({date:base,label:`Juros ${rt} sobre o saldo negativo`,amount:-interest,kind:'interest'}); }
     ev.forEach(e=>{ bal=r2(bal+e.amount); e.balance=bal; e.k=k; if(e.kind==='in') income+=e.amount; else if(e.kind!=='interest') expenses+=-e.amount; });
-    months.push({k,label:monthLabel(base),opening,interest,income:r2(income),expenses:r2(expenses),closing:bal});
+    months.push({k,label:monthLabel(base),short:cap(MON(base))+(y!==today.getFullYear()?'/'+String(y).slice(2):''),opening,interest,income:r2(income),expenses:r2(expenses),closing:bal});
     events.push(...ev);
   }
-  return {events,months,rt};
+  return {events,months,rt,lines};
 }
 function fcChart(rows){
   const n=rows.length, W=Math.max(340,n*84), H=210, top=30, ph=H-top-40;
@@ -718,6 +742,28 @@ function forecastOut(){
       <div class="mf"><span>Saldo final</span><b class="${m.closing>=0?'pos':'neg'}">${fmt(m.closing)}</b></div></article>`).join('')}</div>
     <section class="panel"><h2>Fluxo por data</h2><p class="sub">Cada movimento na ordem em que acontece, com o saldo logo depois. Linhas em vermelho: conta no negativo.</p>${tl}</section>`;
 }
+let fcSel=1;
+function fcEditHTML(){
+  const {months,lines}=forecastCalc(); if(fcSel<1||fcSel>=months.length) fcSel=1;
+  if(months.length<2) return '<div class="hint">Adicione um mês em Premissas para poder ajustá-lo.</div>';
+  const list=[...lines[fcSel]].sort((a,b)=>(a.date?a.date.getTime():9e15)-(b.date?b.date.getTime():9e15));
+  const chips=months.slice(1).map(m=>`<button class="mchip ${m.k===fcSel?'on':''}" data-action="fc-month" data-k="${m.k}">${esc(m.short)}</button>`).join('');
+  const rows=list.map(l=>`<div class="prow"><div class="pn"><b>${esc(l.name)}</b><small>${l.date?dm(l.date):'sem data'} · padrão ${fmt(l.def)}
+      ${l.over?`<button class="rep" data-action="reset-ov" data-i="${l.id}" data-ym="${l.ym}">Ajustado · restaurar</button>`:''}</small></div>
+    <label class="mwrap"><span>R$</span><input inputmode="decimal" aria-label="Valor de ${esc(l.name)} em ${esc(months[fcSel].label)}" data-f="fc-ov" data-i="${l.id}" data-ym="${l.ym}" value="${fmtIn(l.amount)}" placeholder="0,00" autocomplete="off" enterkeyhint="done"></label></div>`).join('');
+  return `<div class="mchips" role="tablist" aria-label="Mês a ajustar">${chips}</div>${rows||'<div class="hint">Nenhuma conta prevista neste mês.</div>'}`;
+}
+function fcExtrasHTML(){
+  const xs=[...data.forecast.extras].sort((a,b)=>String(a.date||'9').localeCompare(String(b.date||'9')));
+  const rows=xs.map(x=>`<div class="xrow"><div class="xn"><button class="rep ${x.type==='in'?'inn':'out'}" data-action="toggle-xtype" data-x="${x.id}" aria-label="Alternar entrada e saída">${x.type==='in'?'Entrada':'Saída'}</button>
+      <input class="name" aria-label="Descrição" data-f="fc-xl" data-x="${x.id}" value="${esc(x.label)}" placeholder="Descrição" autocomplete="off" autocapitalize="sentences" enterkeyhint="done"></div>
+    <label class="due" style="border-color:var(--line)"><input type="date" aria-label="Data" data-f="fc-xd" data-x="${x.id}" value="${esc(x.date||'')}"></label>
+    <label class="mwrap"><span>R$</span><input inputmode="decimal" aria-label="Valor" data-f="fc-xa" data-x="${x.id}" value="${fmtIn(x.amount)}" placeholder="0,00" autocomplete="off" enterkeyhint="done"></label>
+    <button class="icon-btn" data-action="del-extra" data-x="${x.id}" aria-label="Remover lançamento">${ic('trash')}</button></div>`).join('');
+  return `<div class="rows">${rows||`<div class="empty">${ic('plus')}<b>Nenhum lançamento extra</b>Use para um recebimento ou gasto avulso com data.</div>`}</div>
+    <div class="foot"><button class="btn ghost" data-action="add-extra">${ic('plus')} Adicionar lançamento</button></div>`;
+}
+const refreshFc = () => { const o=$('#fc-out'); if(o) o.innerHTML=forecastOut(); };
 function forecastView(){
   const f=data.forecast, today=startOfToday();
   const months=f.months.map((m,idx)=>{ const base=new Date(today.getFullYear(),today.getMonth()+idx+1,1), lastRow=idx===f.months.length-1;
@@ -736,6 +782,8 @@ function forecastView(){
       <label class="mwrap" style="max-width:300px;border-color:var(--line)"><span>Juros do abatimento</span><input inputmode="decimal" aria-label="Juros do abatimento em porcentagem" data-f="fc-rate" value="${fmtIn(f.rate)}" autocomplete="off" enterkeyhint="done"><span>%</span></label>
       <h2 style="margin-top:20px">Recebimentos dos meses seguintes</h2><div class="rows">${months}</div>
       <div class="foot"><button class="btn ghost" data-action="add-month">${ic('plus')} Adicionar mês</button></div></section>
+    <section class="panel" style="margin-top:16px"><h2>Ajustar um mês</h2><p class="sub">Escolha o mês e corrija o valor de qualquer conta só nele. O resultado acima recalcula na hora.</p><div id="fc-edit">${fcEditHTML()}</div></section>
+    <section class="panel" style="margin-top:16px"><h2>Lançamentos extras</h2><p class="sub">Entradas ou saídas avulsas, com data. Entram no fluxo do mês da data.</p><div id="fc-extras">${fcExtrasHTML()}</div></section>
     <section class="panel" style="margin-top:16px"><h2>Despesas dos meses seguintes</h2><p class="sub">O valor à direita vale a partir do mês seguinte ao vencimento. Itens sem data se repetem todo mês. Use 0 para uma conta que não volta.</p>${proj}</section></div>`;
 }
 
@@ -790,6 +838,12 @@ function act(a, el){
     case 'toggle-paid': { const i=findItem(d.i); if(i){ i.paid=!i.paid; persist(); render(false); } break; }
     case 'add-month': { const ms=data.forecast.months, l=ms[ms.length-1], m={id:uid('m'),income:l?l.income:0,day:l?l.day:30}; ms.push(m); persist(); render(false);
       const n=$(`[data-f="fc-income"][data-m="${m.id}"]`); if(n){n.focus();n.select();} break; }
+    case 'fc-month': fcSel=+d.k; $('#fc-edit').innerHTML=fcEditHTML(); break;
+    case 'reset-ov': delete data.forecast.over[d.i+'|'+d.ym]; persist(); $('#fc-edit').innerHTML=fcEditHTML(); refreshFc(); break;
+    case 'add-extra': { const t=startOfToday(), x={id:uid('x'),date:toISO(t),label:'',amount:0,type:'out'}; data.forecast.extras.push(x); persist();
+      $('#fc-extras').innerHTML=fcExtrasHTML(); refreshFc(); const n=$(`[data-f="fc-xl"][data-x="${x.id}"]`); if(n) n.focus(); break; }
+    case 'del-extra': data.forecast.extras=data.forecast.extras.filter(x=>x.id!==d.x); persist(); $('#fc-extras').innerHTML=fcExtrasHTML(); refreshFc(); break;
+    case 'toggle-xtype': { const x=data.forecast.extras.find(z=>z.id===d.x); if(x){ x.type=x.type==='in'?'out':'in'; persist(); el.className='rep '+(x.type==='in'?'inn':'out'); el.textContent=x.type==='in'?'Entrada':'Saída'; refreshFc(); } break; }
     case 'toggle-repeat': { const i=findItem(d.i); if(i){ data.forecast.repeat[i.id]=!repeatOf(i); persist();
       el.setAttribute('aria-pressed',repeatOf(i)); el.textContent=repeatOf(i)?'Repete todo mês':'Só uma vez'; const o=$('#fc-out'); if(o) o.innerHTML=forecastOut(); } break; }
     case 'del-month': data.forecast.months=data.forecast.months.filter(m=>m.id!==d.m); persist(); render(false); break;
@@ -829,7 +883,7 @@ document.addEventListener('keydown', e=>{
   if(e.key==='Enter' && e.target.id==='m-label') act('confirm-close', e.target);
   if(e.key==='Enter' && e.target.dataset && e.target.dataset.f) e.target.blur();
 });
-document.addEventListener('focusin', e=>{ const f=e.target.dataset&&e.target.dataset.f; if(['bal','rev','value','fc-rate','fc-income','fc-proj','fc-day'].includes(f)) setTimeout(()=>e.target.select(),0); });
+document.addEventListener('focusin', e=>{ const f=e.target.dataset&&e.target.dataset.f; if(['bal','rev','value','fc-rate','fc-income','fc-proj','fc-day','fc-ov','fc-xa'].includes(f)) setTimeout(()=>e.target.select(),0); });
 document.addEventListener('input', e=>{
   const t=e.target, f=t.dataset&&t.dataset.f; if(!f) return;
   if(f==='bal') data.accountBalance=parseBR(t.value);
@@ -843,6 +897,9 @@ document.addEventListener('input', e=>{
   else if(f==='fc-day'){ const m=data.forecast.months.find(x=>x.id===t.dataset.m); if(m) m.day=Math.min(31,Math.max(1,parseInt(t.value,10)||30)); }
   else if(f==='fc-income'){ const m=data.forecast.months.find(x=>x.id===t.dataset.m); if(m) m.income=Math.max(0,parseBR(t.value)); }
   else if(f==='fc-proj') data.forecast.projected[t.dataset.i]=Math.max(0,parseBR(t.value));
+  else if(f==='fc-ov') data.forecast.over[t.dataset.i+'|'+t.dataset.ym]=Math.max(0,parseBR(t.value));
+  else if(f==='fc-xl'||f==='fc-xd'||f==='fc-xa'){ const x=data.forecast.extras.find(z=>z.id===t.dataset.x);
+    if(x){ if(f==='fc-xl') x.label=t.value; else if(f==='fc-xd') x.date=parseISO(t.value)?t.value:''; else x.amount=Math.max(0,parseBR(t.value)); } }
   persist(); updateLive();
   if(f.startsWith('fc-')){ const o=$('#fc-out'); if(o) o.innerHTML=forecastOut(); }
   if(f==='title') renderTabsLabelsOnly();
@@ -850,7 +907,7 @@ document.addEventListener('input', e=>{
 function renderTabsLabelsOnly(){ $$('[data-bind^="nav:"]').forEach(el=>el.textContent=bindText(el.dataset.bind)); }
 document.addEventListener('change', e=>{
   const t=e.target, f=t.dataset&&t.dataset.f;
-  if(['bal','rev','value','fc-rate','fc-income','fc-proj'].includes(f)) t.value=fmtIn(parseBR(t.value));
+  if(['bal','rev','value','fc-rate','fc-income','fc-proj','fc-ov','fc-xa'].includes(f)) t.value=fmtIn(parseBR(t.value));
   if(f==='fc-day'){ t.value=Math.min(31,Math.max(1,parseInt(t.value,10)||30)); }
   if(f==='due' && view==='due') render(false);
 });
