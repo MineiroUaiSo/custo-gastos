@@ -373,7 +373,7 @@ const CARD_GRAD = [
 /* ---------- Dados ---------- */
 const KEY='financas_dr_pages_v1', HKEY='financas_dr_pages_history_v1';
 const INITIAL = {
-  v: 6,
+  v: 5,
   accountBalance: 3000,
   expectedRevenue: 15400,
   revenueDate: '2026-12-24',
@@ -400,14 +400,13 @@ const INITIAL = {
       {id:'car-2',name:'Manutenção / Revisão (Reserva)',value:100}]},
     {id:'section-debts',title:'Dívidas e Renegociações',icon:'alert',items:[
       {id:'debt-1',name:'Compromisso Papai',value:4410,due:'2026-12-25'},
-      {id:'debt-2',name:'Flores tios',value:70},
-      {id:'debt-3',name:'Empréstimo (10x)',value:1048,due:'2027-02-01',until:'2027-11-01'}]},
+      {id:'debt-2',name:'Flores tios',value:70}]},
     {id:'section-cards',title:'Cartões',icon:'credit-card',items:[
       {id:'card-1',name:'BB (3 cartões)',value:2389.75,due:'2026-12-28'},
       {id:'card-2',name:'BrasilCard',value:172.28,due:'2026-12-28'},
-      {id:'card-3',name:'BV',value:526.79,due:'2027-01-20'},
-      {id:'card-4',name:'Sicoob empresa (boleto)',value:8746.34,due:'2027-01-22'},
-      {id:'card-5',name:'Sicoob PF',value:9462.75,due:'2026-12-22',paid:true,settled:true},
+      {id:'card-3',name:'BV',value:124.94,due:'2027-01-20'},
+      {id:'card-4',name:'Sicoob empresa (boleto)',value:7349.97,due:'2027-01-22'},
+      {id:'card-5',name:'Sicoob PF',value:9462.75,due:'2026-12-22'},
       {id:'card-6',name:'Unicred',value:388.23,due:'2027-02-02'},
       {id:'card-7',name:'Cartão Compartilhado',value:1000},
       {id:'card-8',name:'Mercado Pago',value:1326.58,due:'2027-01-18'}]},
@@ -434,7 +433,7 @@ const dueNorm = v => { if(typeof v==='string' && parseISO(v)) return v;
   const n=parseInt(v,10); if(typeof v==='number' && n>=1 && n<=31){ const t=startOfToday(); return toISO(clampDay(t.getFullYear(),t.getMonth(),n)); } return ''; };
 const normalize = d => { d.accountBalance=Number(d.accountBalance)||0; d.expectedRevenue=Number(d.expectedRevenue)||0; d.revenueDate=dueNorm(d.revenueDate);
   d.sections=(Array.isArray(d.sections)?d.sections:[]).filter(s=>s&&typeof s==='object').map(s=>({...s,id:s.id||uid('section'),title:String(s.title??''),icon:s.icon||'layout',
-    items:(Array.isArray(s.items)?s.items:[]).filter(i=>i&&typeof i==='object').map(i=>({id:i.id||uid('item'),name:String(i.name??''),value:Number(i.value)||0,due:dueNorm(i.due),paid:!!i.paid,...(i.settled?{settled:true}:{}),...(parseISO(i.until)?{until:i.until}:{})}))}));
+    items:(Array.isArray(s.items)?s.items:[]).filter(i=>i&&typeof i==='object').map(i=>({id:i.id||uid('item'),name:String(i.name??''),value:Number(i.value)||0,due:dueNorm(i.due),paid:!!i.paid}))}));
   const f=d.forecast;
   d.forecast = (f && typeof f==='object') ? {rate:Math.max(0,Number(f.rate)||0),
     months:(Array.isArray(f.months)?f.months:[]).filter(m=>m&&typeof m==='object').map(m=>({id:m.id||uid('m'),income:Number(m.income)||0,day:Math.min(31,Math.max(1,parseInt(m.day,10)||30))})),
@@ -443,25 +442,11 @@ const normalize = d => { d.accountBalance=Number(d.accountBalance)||0; d.expecte
     over:(f.over&&typeof f.over==='object')?f.over:{},
     extras:(Array.isArray(f.extras)?f.extras:[]).filter(x=>x&&typeof x==='object').map(x=>({id:x.id||uid('x'),date:dueNorm(x.date),label:String(x.label??''),amount:Math.max(0,Number(x.amount)||0),type:x.type==='in'?'in':'out'}))} : clone(INITIAL.forecast);
   return d; };
-/* v6: fatura Sicoob PF (9.462,75) quitada com empréstimo de 7.750 + 1.330 no Sicoob PJ + 382,75 no BV (4,99% nos cartões).
-   Ajusta só o que mudou, preservando as edições feitas no aparelho. */
-const migrate6 = d => {
-  const item = id => d.sections.flatMap(s=>s.items).find(i=>i.id===id);
-  const add = (id,extra) => { const i=item(id); if(!i) return; i.value=Math.round((i.value+extra)*100)/100;
-    const p=parseISO(i.due), k=p&&id+'|'+ymOf(p), ov=d.forecast.over; if(k&&Object.prototype.hasOwnProperty.call(ov,k)) ov[k]=Math.round(((Number(ov[k])||0)+extra)*100)/100; };
-  add('card-4',1396.37); add('card-3',401.85);
-  const pf=item('card-5'); if(pf){ pf.paid=true; pf.settled=true; }
-  if(!item('debt-3')){ const src=INITIAL.sections.find(s=>s.id==='section-debts'), loan=clone(src.items.find(i=>i.id==='debt-3'));
-    const sec=d.sections.find(s=>s.id==='section-debts'); if(sec) sec.items.push(loan); else d.sections.push({...clone(src),items:[loan]}); }
-  d.v=6; return d; };
 let data = load(KEY, null);
 data = (data && Array.isArray(data.sections)) ? normalize(data) : clone(INITIAL);
 if ((data.v||1) < 5) { // valores e datas atualizados: guarda cópia dos dados antigos e carrega os novos
   try { localStorage.setItem(KEY+'_backup_v'+(data.v||1), JSON.stringify(data)); } catch(e){}
   data = clone(INITIAL);
-} else if (data.v < 6) {
-  try { localStorage.setItem(KEY+'_backup_v5', JSON.stringify(data)); } catch(e){}
-  data = migrate6(data);
 }
 let history = load(HKEY, []); if (!Array.isArray(history)) history = [];
 let view = 'overview';
@@ -475,11 +460,9 @@ const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $ = (s, r=document) => r.querySelector(s);
 const $$ = (s, r=document) => [...r.querySelectorAll(s)];
 const inCurrent = i => { const d=parseISO(i.due); return !d || ymOf(d)<=ymOf(startOfToday()); };
-/* paga com crédito (empréstimo/cartão): não sai do saldo em conta */
-const offCash = i => !!(i.settled&&i.paid);
-const secTotal = s => s && s.items ? s.items.reduce((a,i)=>a+(inCurrent(i)&&!offCash(i)?(Number(i.value)||0):0),0) : 0;
+const secTotal = s => s && s.items ? s.items.reduce((a,i)=>a+(inCurrent(i)?(Number(i.value)||0):0),0) : 0;
 const secAll = s => s && s.items ? s.items.reduce((a,i)=>a+(Number(i.value)||0),0) : 0;
-const secFuture = s => s && s.items ? s.items.reduce((a,i)=>a+(inCurrent(i)?0:(Number(i.value)||0)),0) : 0;
+const secFuture = s => secAll(s)-secTotal(s);
 const findSec = id => data.sections.find(s=>s.id===id);
 const findItem = id => { for (const s of data.sections){ const i=s.items.find(x=>x.id===id); if(i) return i; } };
 const colorOf = (s, idx) => s.color || COLORS[s.icon] || PALETTE[idx % PALETTE.length];
@@ -661,7 +644,7 @@ function dueView(){
   const row=x=>`<div class="drow ${x.i.paid?'paid':''}" style="--c:${x.c}">
     <button class="chk" data-action="toggle-paid" data-i="${x.i.id}" aria-pressed="${!!x.i.paid}" aria-label="Marcar ${esc(x.i.name)} como paga"><span class="box">${x.i.paid?ic('check'):''}</span></button>
     <div class="dd"><b>${x.date.getDate()}</b><small>${MON(x.date)}</small></div>
-    <div class="dn"><b>${esc(x.i.name||'Sem nome')}</b><small><i class="dot" aria-hidden="true"></i>${esc(x.s.title)} · ${x.i.paid?(offCash(x.i)?'paga com empréstimo e cartões':'paga'):when(x.diff)}</small></div>
+    <div class="dn"><b>${esc(x.i.name||'Sem nome')}</b><small><i class="dot" aria-hidden="true"></i>${esc(x.s.title)} · ${x.i.paid?'paga':when(x.diff)}</small></div>
     <div class="da">${fmt(x.i.value)}</div></div>`;
   const grp=(title,list,cls='')=>list.length?`<section class="panel dgrp ${cls}" style="margin-top:14px"><h3><span>${title}</span><em>${fmt(sum(list))}</em></h3>${list.map(row).join('')}</section>`:'';
   const yms=[...new Set(later.map(x=>ymOf(x.date)))].sort((a,b)=>a-b);
@@ -702,11 +685,10 @@ function forecastCalc(){
     let lump=0;
     data.sections.forEach(sc=>sc.items.forEach(i=>{
       const v=Number(i.value)||0, d=parseISO(i.due);
-      if(k===0){ if(offCash(i)) return; if(!d) lump+=v; else if(ymOf(d)<=cur&&v>0) ev.push({date:d<today?today:d,label:i.name,amount:-v,kind:'out'}); return; }
+      if(k===0){ if(!d) lump+=v; else if(ymOf(d)<=cur&&v>0) ev.push({date:d<today?today:d,label:i.name,amount:-v,kind:'out'}); return; }
       let def=null, date=null, tag='';
       if(!d) def=projVal(i);
       else { const md=ymOf(d); if(md===bym){ def=v; date=d; } else if(md<bym&&repeatOf(i)){ def=projVal(i); date=clampDay(y,mo,d.getDate()); tag=' (mensal)'; } }
-      const end=parseISO(i.until); if(end){ if(bym>ymOf(end)) return; const left=ymOf(end)-bym; tag=left?` (${left===1?'falta 1 parcela':`faltam ${left} parcelas`} depois)`:' (última parcela)'; }
       if(def===null) return;
       const key=i.id+'|'+bym, has=Object.prototype.hasOwnProperty.call(ov,key), amt=has?(Number(ov[key])||0):def;
       lines[k].push({id:i.id,name:i.name,date,amount:amt,def,over:has,ym:bym});
@@ -871,7 +853,7 @@ function act(a, el){
     case 'confirm-close': {
       const T=totals(), name=($('#m-label').value||'').trim()||'Mês fechado';
       history.unshift({id:uid('history'),monthName:name,closedAt:new Date().toLocaleDateString('pt-BR'),accountBalance:data.accountBalance,expectedRevenue:data.expectedRevenue,totalExpenses:T.exp,balance:T.final,sections:clone(data.sections)});
-      data.sections.forEach(x=>x.items.forEach(i=>{ if(!i.settled) i.paid=false; }));
+      data.sections.forEach(x=>x.items.forEach(i=>{ i.paid=false; }));
       persist(); closeModal(); view='history'; render(); toast(`Extrato “${name}” salvo`); break; }
     case 'open-hist': {
       const h=history.find(x=>x.id===d.h); if(!h) break;
@@ -885,7 +867,7 @@ function act(a, el){
       const blob=new Blob([JSON.stringify({data,history},null,2)],{type:'application/json'}), a2=document.createElement('a');
       a2.href=URL.createObjectURL(blob); a2.download=`financas-dr-${new Date().toISOString().slice(0,10)}.json`; a2.click(); setTimeout(()=>URL.revokeObjectURL(a2.href),1000); toast('Backup exportado'); break; }
     case 'import': $('#importer').click(); break;
-    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); data.v=6; if(Array.isArray(pendingImport.history)) history=pendingImport.history; pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
+    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); data.v=5; if(Array.isArray(pendingImport.history)) history=pendingImport.history; pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
   }
 }
 document.addEventListener('click', e=>{
