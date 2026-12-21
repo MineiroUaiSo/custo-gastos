@@ -373,10 +373,10 @@ const CARD_GRAD = [
 /* ---------- Dados ---------- */
 const KEY='financas_dr_pages_v1', HKEY='financas_dr_pages_history_v1';
 const INITIAL = {
-  v: 6,
-  accountBalance: 3000,
-  expectedRevenue: 15400,
-  revenueDate: '2026-12-24',
+  v: 7,
+  accountBalance: 0,
+  expectedRevenue: 13600,
+  revenueDate: '2027-01-20',
   forecast: {
     rate: 4.99,
     months: [
@@ -384,7 +384,7 @@ const INITIAL = {
       {id:'m2',income:25800,day:30},
       {id:'m3',income:24000,day:30}],
     projected: {'card-3':689,'card-4':900,'card-5':0,'card-6':900},
-    repeat: {'debt-1':false,'card-8':false},
+    repeat: {'debt-1':false,'card-8':false,'card-9':false},
     over: {},
     extras: []
   },
@@ -410,7 +410,8 @@ const INITIAL = {
       {id:'card-5',name:'Sicoob PF',value:9462.75,due:'2026-12-22',paid:true,settled:true},
       {id:'card-6',name:'Unicred',value:388.23,due:'2027-02-02'},
       {id:'card-7',name:'Cartão Compartilhado',value:1000},
-      {id:'card-8',name:'Mercado Pago',value:1326.58,due:'2027-01-18'}]},
+      {id:'card-8',name:'Mercado Pago',value:1326.58,due:'2027-01-18'},
+      {id:'card-9',name:'Sicoob PF (fatura 22/01)',value:39.71,due:'2027-01-22'}]},
     {id:'section-fixed',title:'Fixos',icon:'home',items:[
       {id:'fixed-1',name:'Água',value:100},
       {id:'fixed-2',name:'Luz',value:62.32},
@@ -463,6 +464,13 @@ if ((data.v||1) < 5) { // valores e datas atualizados: guarda cópia dos dados a
   try { localStorage.setItem(KEY+'_backup_v5', JSON.stringify(data)); } catch(e){}
   data = migrate6(data);
 }
+if (data.v < 7) { // saldo em caixa zerado e faturamento líquido do mês em R$ 13.600,00
+  try { localStorage.setItem(KEY+'_backup_v'+data.v, JSON.stringify(data)); } catch(e){}
+  data.accountBalance = 0; data.expectedRevenue = 13600; data.revenueDate = '2027-01-20';
+  const cs = data.sections.find(x=>x.id==='section-cards');
+  if (cs && !cs.items.some(i=>i.id==='card-9')) { cs.items.push(clone(INITIAL.sections.find(x=>x.id==='section-cards').items.find(i=>i.id==='card-9'))); data.forecast.repeat['card-9'] = false; }
+  data.v = 7;
+}
 let history = load(HKEY, []); if (!Array.isArray(history)) history = [];
 let view = 'overview';
 let pendingImport = null;
@@ -485,7 +493,8 @@ const findItem = id => { for (const s of data.sections){ const i=s.items.find(x=
 const colorOf = (s, idx) => s.color || COLORS[s.icon] || PALETTE[idx % PALETTE.length];
 const totals = () => {
   const exp = data.sections.reduce((a,s)=>a+secTotal(s),0);
-  const res = (Number(data.accountBalance)||0)+(Number(data.expectedRevenue)||0);
+  const rdt = parseISO(data.revenueDate), revNow = !rdt || ymOf(rdt)<=ymOf(startOfToday());
+  const res = (Number(data.accountBalance)||0)+(revNow?(Number(data.expectedRevenue)||0):0);
   return {exp,res,final:res-exp,commit: res>0 ? exp/res*100 : (exp>0?100:0)};
 };
 const pct = (a,b) => b>0 ? (a/b*100) : 0;
@@ -695,9 +704,9 @@ function forecastCalc(){
   for(let k=0;k<=f.months.length;k++){
     const base=new Date(today.getFullYear(),today.getMonth()+k,1), y=base.getFullYear(), mo=base.getMonth(), bym=ymOf(base), ev=[]; lines[k]=[];
     // recebimento
-    if(k===0){ const rd=parseISO(data.revenueDate), v=Number(data.expectedRevenue)||0;
-      if(v>0) ev.push({date:(rd&&ymOf(rd)===cur)?(rd<today?today:rd):today,label:'Faturamento esperado',amount:v,kind:'in'}); }
-    else { const m=f.months[k-1]; if(m.income>0) ev.push({date:clampDay(y,mo,m.day),label:'Recebimento',amount:m.income,kind:'in'}); }
+    { const rd=parseISO(data.revenueDate), v=Number(data.expectedRevenue)||0, rk=rd?Math.max(0,ymOf(rd)-cur):0;
+      if(v>0&&rk===k) ev.push({date:k===0?((rd&&rd>today)?rd:today):rd,label:'Faturamento esperado',amount:v,kind:'in'}); }
+    if(k>=1){ const m=f.months[k-1]; if(m.income>0) ev.push({date:clampDay(y,mo,m.day),label:'Recebimento',amount:m.income,kind:'in'}); }
     // despesas das contas
     let lump=0;
     data.sections.forEach(sc=>sc.items.forEach(i=>{
@@ -885,7 +894,7 @@ function act(a, el){
       const blob=new Blob([JSON.stringify({data,history},null,2)],{type:'application/json'}), a2=document.createElement('a');
       a2.href=URL.createObjectURL(blob); a2.download=`financas-dr-${new Date().toISOString().slice(0,10)}.json`; a2.click(); setTimeout(()=>URL.revokeObjectURL(a2.href),1000); toast('Backup exportado'); break; }
     case 'import': $('#importer').click(); break;
-    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); data.v=6; if(Array.isArray(pendingImport.history)) history=pendingImport.history; pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
+    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); data.v=7; if(Array.isArray(pendingImport.history)) history=pendingImport.history; pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
   }
 }
 document.addEventListener('click', e=>{
