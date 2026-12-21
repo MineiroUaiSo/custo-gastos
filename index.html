@@ -97,6 +97,7 @@ body{overflow-x:hidden}
 .donut-wrap{display:grid;place-items:center;position:relative}
 .donut{width:100%;max-width:230px}
 .donut text{font-family:var(--font)}
+.wf{display:flex;flex-direction:column}.wfr{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:11px 0;border-top:1px solid var(--line)}.wfr:first-child{border-top:0}.wfr small{display:block;color:var(--ink-3,#6b7280);font-size:12px;margin-top:2px}.wfr.tot{background:#f4f6fb;margin:4px -10px;padding:13px 10px;border-radius:10px;border-top:0;font-weight:700}
 .legend{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:18px}
 .lg{display:flex;align-items:center;gap:10px;font-size:13px}
 .lg .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600}
@@ -556,6 +557,7 @@ function updateLive(){
   $$('[data-legend]').forEach(el=>el.hidden=T.exp<=0);
   $$('[data-emptyleg]').forEach(el=>el.hidden=T.exp>0);
   $$('[data-donut]').forEach(el=>{ el.innerHTML=donut(); });
+  $$('[data-salary]').forEach(el=>{ el.innerHTML=salaryCardHTML(); });
   $$('[data-pos]').forEach(el=>{ el.classList.toggle('neg',T.final<0); el.classList.toggle('pos',T.final>=0); });
 }
 
@@ -605,6 +607,7 @@ function overview(){
       <div class="kpi"><div class="lab">Despesas do mês <span style="background:#fff0f3;color:var(--neg)">${ic('up')}</span></div><div class="v neg" data-bind="expenses"></div></div>
     </div>
     ${futN?`<button class="cat" style="--c:#6366f1;background:#fff;border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px;margin-bottom:16px" data-action="go" data-view="forecast"><span class="ico">${ic('calendar')}</span><span class="t"><b>Agendado para os próximos meses</b><small>${futN} ${futN===1?'conta':'contas'} com vencimento depois deste mês. Não entram nos totais acima.</small></span><span class="amt">${fmt(futT)}</span><span class="chev">${ic('chev')}</span></button>`:''}
+    <div data-salary style="margin-bottom:16px"></div>
     <div class="grid2">
       <section class="panel"><h2>Para onde vai o dinheiro</h2><p class="sub">Distribuição das despesas por área</p>
         <div class="donut-wrap" data-donut></div><div class="legend" data-legend>${legend}</div><div class="empty" data-emptyleg hidden>${ic('wallet')}<b>Sem despesas lançadas</b>Adicione valores nas áreas para ver a distribuição.</div></section>
@@ -745,6 +748,26 @@ function fcChart(rows){
       <text x="${cx}" y="${H-12}" text-anchor="middle" font-size="11" font-weight="600" fill="#5f6b85">${esc(String(r.label).replace(' de ','/').slice(0,10))}</text>`; });
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Saldo final por mês"><line x1="0" x2="${W}" y1="${y0}" y2="${y0}" stroke="#d5dbe8" stroke-dasharray="4 4"/>${g}</svg>`;
 }
+function salaryCardHTML(){
+  const rd=parseISO(data.revenueDate), v=Number(data.expectedRevenue)||0; if(!rd||v<=0) return '';
+  const today=startOfToday(), rk=Math.max(0,ymOf(rd)-ymOf(today)), fc=forecastCalc(); if(rk>=fc.months.length) return '';
+  const rdate=rd<today?today:rd, isSal=e=>e.kind==='in'&&e.label==='Faturamento esperado';
+  const evs=fc.events.filter(e=>e.k<=rk), upto=evs.filter(e=>e.date<=rdate&&!isSal(e)), after=evs.filter(e=>e.date>rdate);
+  const sum=a=>a.reduce((t,e)=>t+e.amount,0), A=sum(upto), cash=Number(data.accountBalance)||0, S1=r2(cash+A+v);
+  const aOut=after.filter(e=>e.amount<0), aIn=after.filter(e=>e.amount>0), end=fc.months[rk].closing;
+  const post=evs.filter(e=>e.date>=rdate&&!isSal(e)&&e.k===rk), low=[{balance:S1,date:rdate}].concat(post).reduce((a,e)=>e.balance<a.balance?e:a);
+  let loan=0,loanN=0; data.sections.forEach(sc=>sc.items.forEach(i=>{ const u=parseISO(i.until); if(!u||i.paid&&i.settled) return; const left=ymOf(u)-(ymOf(today)+rk); if(left>0){ loanN+=left; loan+=left*(Number(i.value)||0); } }));
+  const row=(l,sub,val,cls,tot)=>`<div class="wfr ${tot?'tot':''}"><span>${l}${sub?`<small>${sub}</small>`:''}</span><b class="${cls}">${val}</b></div>`;
+  return `<section class="panel"><h2>Depois do salário</h2><p class="sub">Receber ${fmt(v)} em ${fmtDate(rdate)} e pagar tudo o que ainda vem até o fim do mês.</p><div class="wf">
+    ${row('Caixa hoje','',fmt(cash),cash<0?'neg':'')}
+    ${row('Compromissos até o recebimento',upto.filter(e=>e.amount<0).length+' lançamentos (inclui juros)','− '+fmt(Math.abs(A)),'neg')}
+    ${row('Salário líquido','+ '+fmtDate(rdate),'+ '+fmt(v),'pos')}
+    ${row('Saldo logo após o salário','',fmt(S1),S1<0?'neg':'pos',1)}
+    ${row('Compromissos depois do salário',aOut.length+' lançamentos até o fim do mês','− '+fmt(Math.abs(sum(aOut))),'neg')}
+    ${aIn.length?row('Outros recebimentos',aIn.map(e=>dm(e.date)).join(', '),'+ '+fmt(sum(aIn)),'pos'):''}
+    ${row('Saldo no fim do mês','',fmt(end),end<0?'neg':'pos',1)}</div>
+    <p class="hint" style="margin-top:12px">${S1<0?`Atenção: mesmo com o salário a conta continua no vermelho (${fmt(S1)}). `:''}Menor saldo depois do salário: ${fmt(low.balance)} em ${fmtDate(low.date)}.${loanN?` Empréstimo: ainda restam ${loanN} parcelas (${fmt(loan)}) depois deste mês.`:''}</p></section>`;
+}
 function forecastOut(){
   const {events,months,rt}=forecastCalc(), last=months[months.length-1];
   const iNeg=events.findIndex(e=>e.balance<0), neg=events[iNeg]; let iLast=-1; events.forEach((e,k)=>{ if(e.balance<0) iLast=k; }); const back=iLast>=0?events[iLast+1]:null;
@@ -761,6 +784,7 @@ function forecastOut(){
       <span class="tv"><b class="${e.amount>=0?'pos':'neg'}">${e.amount>=0?'+':'−'} ${fmt(Math.abs(e.amount))}</b><small>saldo ${fmt(e.balance)}</small></span></div>`).join('')||'<div class="hint">Sem lançamentos.</div>'}</details>`).join('');
   return `<section class="hero"><div class="eyebrow">Saldo ao fim de ${esc(last.label)}</div>
       <div class="big ${last.closing<0?'neg':''}">${fmt(last.closing)}</div><div class="verdict">${parts.join(' ')}</div></section>
+    <div style="margin-top:16px">${salaryCardHTML()}</div>
     <section class="panel" style="margin-top:16px"><h2>Saldo final por mês</h2><p class="sub">Verde: sobra. Vermelho: déficit levado para o mês seguinte com juros.</p>${fcChart(months)}</section>
     <div class="mcards">${months.map(m=>`<article class="mcard"><div class="mh"><b>${esc(m.label)}</b>${m.k===0?'<span class="tag">Mês atual</span>':''}</div><dl>
       <dt>${m.k===0?'Saldo em conta':'Saldo anterior'}</dt><dd class="${m.opening<0?'neg':''}">${fmt(m.opening)}</dd>
