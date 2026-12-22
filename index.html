@@ -233,13 +233,20 @@ body{overflow-x:hidden}
 
 /* Credit-card strip */
 .cc-strip{display:flex;gap:14px;overflow-x:auto;padding:4px 2px 26px;margin:0 -2px;scroll-snap-type:x mandatory;scrollbar-width:thin}
-.cc{flex:0 0 250px;height:150px;border-radius:20px;padding:18px;color:#fff;position:relative;display:flex;flex-direction:column;justify-content:space-between;scroll-snap-align:start;overflow:hidden;background:var(--g);box-shadow:0 18px 30px -16px rgba(10,26,63,.55)}
+.cc{flex:0 0 282px;height:168px;border-radius:20px;padding:18px;color:#fff;position:relative;display:flex;flex-direction:column;justify-content:space-between;scroll-snap-align:start;overflow:hidden;background:var(--g);box-shadow:0 18px 30px -16px rgba(10,26,63,.55)}
 .cc:before{content:"";position:absolute;right:-40px;top:-40px;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.12)}
 .cc:after{content:"";position:absolute;right:20px;bottom:-60px;width:140px;height:140px;border-radius:50%;background:rgba(255,255,255,.08)}
 .cc .chip{width:34px;height:25px;border-radius:6px;background:linear-gradient(135deg,#f6dc9a,#c9a24e);position:relative;z-index:1}
 .cc .nm{font-weight:700;font-size:15px;position:relative;z-index:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cc .vl{font-weight:800;font-size:22px;letter-spacing:-.02em;position:relative;z-index:1}
 .cc small{display:block;font-size:10.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;opacity:.7;margin-bottom:2px}
+
+.cc-top,.cc-bot{display:flex;justify-content:space-between;gap:10px;position:relative;z-index:1}
+.cc-top{align-items:center}.cc-bot{align-items:flex-end}
+.cc-due{text-align:right}.cc-due b{font-size:14px;font-weight:700;line-height:28px;white-space:nowrap}
+.cc-st{font-size:11.5px;font-weight:700;padding:4px 10px;border-radius:99px;background:rgba(0,0,0,.32)}
+.cc-st.soon{background:#fde68a;color:#713f12}.cc-st.late{background:#fecdd3;color:#881337}.cc-st.ok{background:#bbf7d0;color:#14532d}
+.cc.paid{filter:saturate(.35)}
 
 /* History */
 .hist{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
@@ -541,6 +548,8 @@ function bindText(k){
     case 'share': return pctTxt(pct(secTotal(findSec(a)),T.exp))+' das despesas';
     case 'nav': { const s=findSec(a); return s ? (s.title||'Sem nome') : ''; }
     case 'iv': { const i=findItem(a); return i?fmt(i.value):''; }
+    case 'ds': { const i=findItem(a); return i?dueInfo(i).txt:''; }
+    case 'dd': { const i=findItem(a), d=i&&dueInfo(i).date; return d?fmtDate(d):'—'; }
     case 'in': { const i=findItem(a); return i?(i.name||'Sem nome'):''; }
     case 'fut': { const v=secFuture(findSec(a)); return v>0 ? `+ ${fmt(v)} em meses futuros` : ''; }
     case 'psub': return fmt((findSec(a)||{items:[]}).items.reduce((x,i)=>x+projVal(i),0));
@@ -557,6 +566,7 @@ function updateLive(){
   $$('[data-legend]').forEach(el=>el.hidden=T.exp<=0);
   $$('[data-emptyleg]').forEach(el=>el.hidden=T.exp>0);
   $$('[data-donut]').forEach(el=>{ el.innerHTML=donut(); });
+  $$('[data-cc]').forEach(el=>{ const i=findItem(el.dataset.cc); if(i) el.querySelector('.cc-st').className='cc-st '+dueInfo(i).cls; });
   $$('[data-salary]').forEach(el=>{ el.innerHTML=salaryCardHTML(); });
   $$('[data-pos]').forEach(el=>{ el.classList.toggle('neg',T.final<0); el.classList.toggle('pos',T.final>=0); });
 }
@@ -621,12 +631,23 @@ function overview(){
   </div>`;
 }
 
+function dueInfo(i){
+  const d=parseISO(i.due); if(i.paid) return {txt:'Paga',cls:'ok',date:d};
+  if(!d) return {txt:'Sem data',cls:'',date:null};
+  const n=Math.round((d-startOfToday())/MS);
+  return {txt:cap(when(n)),cls:n<0?'late':n<=7?'soon':'',date:d};
+}
+function cardStrip(secs){
+  const list=secs.flatMap(s=>s.items.map((i,n)=>({i,g:CARD_GRAD[n%CARD_GRAD.length]}))), key=x=>(x.i.paid?2:0)+(parseISO(x.i.due)?0:1);
+  list.sort((a,b)=>key(a)-key(b)||(a.i.due||'').localeCompare(b.i.due||''));
+  return list.length?`<div class="cc-strip" role="group" aria-label="Cartões por vencimento" tabindex="0">${list.map(({i,g})=>`
+    <div class="cc ${i.paid?'paid':''}" data-cc="${i.id}" style="--g:${g}"><div class="cc-top"><span class="chip"></span><span class="cc-st ${dueInfo(i).cls}" data-bind="ds:${i.id}"></span></div>
+      <div class="nm" data-bind="in:${i.id}"></div>
+      <div class="cc-bot"><div><small>Fatura</small><div class="vl" data-bind="iv:${i.id}"></div></div><div class="cc-due"><small>Vencimento</small><b data-bind="dd:${i.id}"></b></div></div></div>`).join('')}</div>`:'';
+}
 function area(s){
   const idx=data.sections.indexOf(s), c=colorOf(s,idx), isCard=s.icon==='credit-card';
-  const strip = isCard && s.items.length ? `<div class="cc-strip">${s.items.map((i,n)=>`
-    <div class="cc" style="--g:${CARD_GRAD[n%CARD_GRAD.length]}"><span class="chip"></span>
-      <div><div class="nm" data-bind="in:${i.id}">${esc(i.name)}</div></div>
-      <div><small>Fatura / saldo devedor</small><div class="vl" data-bind="iv:${i.id}"></div></div></div>`).join('')}</div>` : '';
+  const strip = isCard ? cardStrip([s]) : '';
   const rows = s.items.map(i=>`
     <div class="row">
       <input class="name" aria-label="Descrição" data-f="name" data-i="${i.id}" value="${esc(i.name)}" placeholder="Descrição" autocomplete="off" autocapitalize="sentences" enterkeyhint="done">
@@ -685,6 +706,7 @@ function dueView(){
       <div class="da">${fmt(x.i.value)}</div></div>`).join('')}</section>`:'';
   const thisMonth=open.filter(x=>ymOf(x.date)===curYm&&x.diff>=0), nextAll=open.filter(x=>ymOf(x.date)>curYm);
   return `<div class="view"><div class="sec-title"><h2>Vencimentos</h2><span class="pill" style="background:#eef1f8;color:var(--ink-2)">Hoje, ${fmtDate(today)}</span></div>
+    ${cardStrip(data.sections.filter(s=>s.icon==='credit-card'))}
     <div class="kpis">
       <div class="kpi"><div class="lab">Atrasadas</div><div class="v ${late.length?'neg':''}">${fmt(sum(late))}</div></div>
       <div class="kpi"><div class="lab">Próximos 7 dias</div><div class="v">${fmt(sum(week))}</div></div>
