@@ -638,12 +638,14 @@ function dueInfo(i){
   return {txt:cap(when(n)),cls:n<0?'late':n<=7?'soon':'',date:d};
 }
 function cardStrip(secs){
-  const list=secs.flatMap(s=>s.items.map((i,n)=>({i,g:CARD_GRAD[n%CARD_GRAD.length]}))), key=x=>(x.i.paid?2:0)+(parseISO(x.i.due)?0:1);
+  const list=secs.flatMap(s=>s.items.map((i,n)=>({i,g:CARD_GRAD[n%CARD_GRAD.length],lab:'Fatura'}))), key=x=>(x.i.paid?2:0)+(parseISO(x.i.due)?0:1);
+  // dívidas avulsas com data (sem parcelas) aparecem junto dos cartões; não entram no total da área
+  data.sections.filter(s=>s.icon==='alert').forEach(s=>s.items.forEach(i=>{ if(parseISO(i.due)&&!i.until&&i.value>0) list.push({i,g:'linear-gradient(135deg,#7f1d1d,#dc2626)',lab:'Dívida'}); }));
   list.sort((a,b)=>key(a)-key(b)||(a.i.due||'').localeCompare(b.i.due||''));
-  return list.length?`<div class="cc-strip" role="group" aria-label="Cartões por vencimento" tabindex="0">${list.map(({i,g})=>`
+  return list.length?`<div class="cc-strip" role="group" aria-label="Cartões por vencimento" tabindex="0">${list.map(({i,g,lab})=>`
     <div class="cc ${i.paid?'paid':''}" data-cc="${i.id}" style="--g:${g}"><div class="cc-top"><span class="chip"></span><span class="cc-st ${dueInfo(i).cls}" data-bind="ds:${i.id}"></span></div>
       <div class="nm" data-bind="in:${i.id}"></div>
-      <div class="cc-bot"><div><small>Fatura</small><div class="vl" data-bind="iv:${i.id}"></div></div><div class="cc-due"><small>Vencimento</small><b data-bind="dd:${i.id}"></b></div></div></div>`).join('')}</div>`:'';
+      <div class="cc-bot"><div><small>${lab}</small><div class="vl" data-bind="iv:${i.id}"></div></div><div class="cc-due"><small>Vencimento</small><b data-bind="dd:${i.id}"></b></div></div></div>`).join('')}</div>`:'';
 }
 function area(s){
   const idx=data.sections.indexOf(s), c=colorOf(s,idx), isCard=s.icon==='credit-card';
