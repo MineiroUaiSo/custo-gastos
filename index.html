@@ -248,6 +248,8 @@ body{overflow-x:hidden}
 .cc-st.soon{background:#fde68a;color:#713f12}.cc-st.late{background:#fecdd3;color:#881337}.cc-st.ok{background:#bbf7d0;color:#14532d}
 .cc.paid{filter:saturate(.35)}
 
+.turn{margin-bottom:16px}.turn .btn{margin:10px 8px 0 0}.xin{display:block;color:var(--ink-3);font-size:12px;margin-top:4px}
+
 /* History */
 .hist{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
 .h-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--shadow);text-align:left;transition:.15s;display:block;width:100%}
@@ -381,7 +383,9 @@ const CARD_GRAD = [
 /* ---------- Dados ---------- */
 const KEY='financas_dr_pages_v1', HKEY='financas_dr_pages_history_v1';
 const INITIAL = {
-  v: 7,
+  v: 8,
+  month: '2026-12',
+  carry: 0,
   accountBalance: 0,
   expectedRevenue: 13600,
   revenueDate: '2027-01-20',
@@ -441,7 +445,7 @@ const startOfToday = () => { const n=new Date(); return new Date(n.getFullYear()
 const clampDay = (y,m,day) => new Date(y,m,Math.min(day,new Date(y,m+1,0).getDate()));
 const dueNorm = v => { if(typeof v==='string' && parseISO(v)) return v;
   const n=parseInt(v,10); if(typeof v==='number' && n>=1 && n<=31){ const t=startOfToday(); return toISO(clampDay(t.getFullYear(),t.getMonth(),n)); } return ''; };
-const normalize = d => { d.accountBalance=Number(d.accountBalance)||0; d.expectedRevenue=Number(d.expectedRevenue)||0; d.revenueDate=dueNorm(d.revenueDate);
+const normalize = d => { d.month=/^\d{4}-(0[1-9]|1[0-2])$/.test(d.month||'')?d.month:'2026-12'; d.carry=Math.min(0,Number(d.carry)||0); d.accountBalance=Number(d.accountBalance)||0; d.expectedRevenue=Number(d.expectedRevenue)||0; d.revenueDate=dueNorm(d.revenueDate);
   d.sections=(Array.isArray(d.sections)?d.sections:[]).filter(s=>s&&typeof s==='object').map(s=>({...s,id:s.id||uid('section'),title:String(s.title??''),icon:s.icon||'layout',
     items:(Array.isArray(s.items)?s.items:[]).filter(i=>i&&typeof i==='object').map(i=>({id:i.id||uid('item'),name:String(i.name??''),value:Number(i.value)||0,due:dueNorm(i.due),paid:!!i.paid,...(i.settled?{settled:true}:{}),...(parseISO(i.until)?{until:i.until}:{})}))}));
   const f=d.forecast;
@@ -480,6 +484,12 @@ if (data.v < 7) { // saldo em caixa zerado e faturamento líquido do mês em R$ 
   data.v = 7;
 }
 let history = load(HKEY, []); if (!Array.isArray(history)) history = [];
+/* v8: o mês em uso passa a ser guardado e só avança ao fechar. Quem já tinha fechado dezembro recebe o convite para virar. */
+const migrate8 = (d,h) => { d.month='2026-12'; d.carry=0; if(h.some(x=>/\/12\/2026$|\/2027$/.test(x.closedAt||''))) d.pend=true; d.v=8; return d; };
+if (data.v < 8) {
+  try { localStorage.setItem(KEY+'_backup_v7', JSON.stringify(data)); } catch(e){}
+  migrate8(data, history);
+}
 let view = 'overview';
 let pendingImport = null;
 
@@ -490,7 +500,12 @@ const parseBR = s => { s = String(s).trim().replace(/[^\d,.\-]/g,''); if(!s) ret
 const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const $ = (s, r=document) => r.querySelector(s);
 const $$ = (s, r=document) => [...r.querySelectorAll(s)];
-const inCurrent = i => { const d=parseISO(i.due); return !d || ymOf(d)<=ymOf(startOfToday()); };
+/* mês em uso: só muda ao fechar o mês */
+const monthBase = (k=0) => { const [y,m]=data.month.split('-').map(Number); return new Date(y,m-1+k,1); };
+const activeYm = () => ymOf(monthBase());
+const refDay = () => { const t=startOfToday(), a=activeYm(), n=ymOf(t); return n<a ? monthBase() : n>a ? clampDay(monthBase().getFullYear(),monthBase().getMonth(),31) : t; };
+const carryInterest = () => Math.round(-(data.carry||0)*(Number(data.forecast.rate)||0))/100;
+const inCurrent = i => { const d=parseISO(i.due); return !d || ymOf(d)<=activeYm(); };
 /* paga com crédito (empréstimo/cartão): não sai do saldo em conta */
 const offCash = i => !!(i.settled&&i.paid);
 const secTotal = s => s && s.items ? s.items.reduce((a,i)=>a+(inCurrent(i)&&!offCash(i)?(Number(i.value)||0):0),0) : 0;
@@ -501,9 +516,11 @@ const findItem = id => { for (const s of data.sections){ const i=s.items.find(x=
 const colorOf = (s, idx) => s.color || COLORS[s.icon] || PALETTE[idx % PALETTE.length];
 const totals = () => {
   const exp = data.sections.reduce((a,s)=>a+secTotal(s),0);
-  const rdt = parseISO(data.revenueDate), revNow = !rdt || ymOf(rdt)<=ymOf(startOfToday());
-  const res = (Number(data.accountBalance)||0)+(revNow?(Number(data.expectedRevenue)||0):0);
-  return {exp,res,final:res-exp,commit: res>0 ? exp/res*100 : (exp>0?100:0)};
+  const rdt = parseISO(data.revenueDate), revNow = !rdt || ymOf(rdt)<=activeYm();
+  let xin=0, xout=0; data.forecast.extras.forEach(x=>{ const d=parseISO(x.date); if(d&&ymOf(d)===activeYm()){ if(x.type==='in') xin+=x.amount; else xout+=x.amount; } });
+  const debt = carryInterest()-(data.carry||0), out = exp+xout+debt;
+  const res = (Number(data.accountBalance)||0)+(revNow?(Number(data.expectedRevenue)||0):0)+xin;
+  return {exp,res,xin,xout,debt,final:Math.round((res-out)*100)/100,commit: res>0 ? out/res*100 : (out>0?100:0)};
 };
 const pct = (a,b) => b>0 ? (a/b*100) : 0;
 const pctTxt = n => n.toFixed(1).replace('.',',')+'%';
@@ -538,7 +555,8 @@ function donut(){
 function bindText(k){
   const T=totals(); const [p,a]=k.split(':');
   switch(p){
-    case 'expenses': return fmt(T.exp);
+    case 'expenses': return fmt(T.exp+T.xout);
+    case 'xin': return T.xin>0?`Inclui ${fmt(T.xin)} de outros recebimentos`:'';
     case 'final': return fmt(T.final);
     case 'resource': return fmt(T.res);
     case 'commit': return pctTxt(T.commit);
@@ -594,10 +612,15 @@ function overview(){
     </button>`).join('');
   const legend = data.sections.map((s,idx)=>`
     <div class="lg" style="--c:${colorOf(s,idx)}"><i class="dot" aria-hidden="true"></i><span class="n" data-bind="nav:${s.id}"></span><span class="p" data-bind="pct:${s.id}"></span><span class="a" data-bind="sub:${s.id}"></span></div>`).join('');
-  return `<div class="view">
+  const mn=monthLabel(monthBase()), nx=monthLabel(monthBase(1)), over=ymOf(startOfToday())>activeYm();
+  const banner = data.pend||over ? `<section class="panel turn"><h2>${data.pend?`${esc(mn)} já foi fechado`:`${esc(mn)} terminou`}</h2><p class="sub">${data.pend?'O extrato está salvo, mas a tela continua nesse mês.':'Feche o mês para a tela avançar.'}</p>
+      <button class="btn solid" data-action="close-month">Ir para ${esc(nx.toLowerCase())}</button>${data.pend?'<button class="btn ghost" data-action="keep-month">Ainda não fechei</button>':''}</section>` : '';
+  const carry = data.carry<0 ? `<section class="panel turn"><h2>Veio de ${esc(monthLabel(monthBase(-1)).toLowerCase())}: ${fmt(data.carry)}</h2><p class="sub">Mais ${fmt(carryInterest())} de juros. Já está descontado do saldo final.</p>
+      <button class="btn ghost" data-action="clear-carry">Já quitei esse valor</button></section>` : '';
+  return `<div class="view">${banner}
     <section class="hero">
       <div class="hero-grid"><div>
-        <div class="eyebrow">Saldo disponível final</div>
+        <div class="eyebrow">Saldo ao fim de ${esc(mn)}</div>
         <div class="big ${T.final<0?'neg':''}" data-sign data-bind="final"></div>
         <div class="verdict" data-bind="verdict"></div></div>
         <button class="btn primary" data-action="close-month">${ic('check')} Fechar mês</button>
@@ -613,9 +636,10 @@ function overview(){
       <div class="kpi edit"><label for="f-rev">Faturamento esperado <span style="background:#e8f0ff;color:var(--accent)">${ic('dollar')}</span></label>
         <div class="money"><span>R$</span><input id="f-rev" inputmode="decimal" placeholder="0,00" data-f="rev" autocomplete="off" enterkeyhint="done" value="${fmtIn(data.expectedRevenue)}"></div>
         <label class="rdate"><span>Recebe em</span><input type="date" aria-label="Data do recebimento" data-f="revdate" value="${esc(data.revenueDate||'')}"></label></div>
-      <div class="kpi"><div class="lab">Total de recursos <span style="background:#eef1f8;color:var(--ink-2)">${ic('down')}</span></div><div class="v" data-bind="resource"></div></div>
+      <div class="kpi"><div class="lab">Total de recursos <span style="background:#eef1f8;color:var(--ink-2)">${ic('down')}</span></div><div class="v" data-bind="resource"></div><small class="xin" data-bind="xin"></small></div>
       <div class="kpi"><div class="lab">Despesas do mês <span style="background:#fff0f3;color:var(--neg)">${ic('up')}</span></div><div class="v neg" data-bind="expenses"></div></div>
     </div>
+    ${carry}
     ${futN?`<button class="cat" style="--c:#6366f1;background:#fff;border:1px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);padding:16px;margin-bottom:16px" data-action="go" data-view="forecast"><span class="ico">${ic('calendar')}</span><span class="t"><b>Agendado para os próximos meses</b><small>${futN} ${futN===1?'conta':'contas'} com vencimento depois deste mês. Não entram nos totais acima.</small></span><span class="amt">${fmt(futT)}</span><span class="chev">${ic('chev')}</span></button>`:''}
     <div data-salary style="margin-bottom:16px"></div>
     <div class="grid2">
@@ -685,7 +709,7 @@ const when = d => d<0 ? `venceu há ${-d} ${d===-1?'dia':'dias'}` : d===0 ? 'ven
 
 /* ---------- Vencimentos ---------- */
 function dueView(){
-  const today=startOfToday(), curYm=ymOf(today);
+  const today=startOfToday(), curYm=activeYm();
   const all=[]; data.sections.forEach((sc,idx)=>sc.items.forEach(i=>all.push({i,s:sc,c:colorOf(sc,idx)})));
   const dated=all.filter(x=>parseISO(x.i.due)&&x.i.value>0).map(x=>{ const date=parseISO(x.i.due); return {...x,date,diff:Math.round((date-today)/MS)}; });
   const nodue=all.filter(x=>!parseISO(x.i.due)&&x.i.value>0);
@@ -712,10 +736,10 @@ function dueView(){
     <div class="kpis">
       <div class="kpi"><div class="lab">Atrasadas</div><div class="v ${late.length?'neg':''}">${fmt(sum(late))}</div></div>
       <div class="kpi"><div class="lab">Próximos 7 dias</div><div class="v">${fmt(sum(week))}</div></div>
-      <div class="kpi"><div class="lab">A vencer em ${esc(today.toLocaleDateString('pt-BR',{month:'long'}))}</div><div class="v">${fmt(sum(thisMonth))}</div></div>
+      <div class="kpi"><div class="lab">A vencer em ${esc(monthBase().toLocaleDateString('pt-BR',{month:'long'}))}</div><div class="v">${fmt(sum(thisMonth))}</div></div>
       <div class="kpi"><div class="lab">Meses seguintes</div><div class="v">${fmt(sum(nextAll))}</div></div>
     </div>
-    <p class="hint">Toque no quadrado para marcar uma conta como paga (as marcações voltam ao zero quando você fecha o mês). A data usada é a do seu aparelho.</p>
+    <p class="hint">Toque no quadrado para marcar uma conta como paga (ao fechar o mês, as contas mensais passam para o mês seguinte). A data usada é a do seu aparelho.</p>
     ${grp('Atrasadas (não marcadas como pagas)',late,'late')}${grp('Próximos 7 dias',week)}${grp('Depois, neste mês',restMonth)}${laterGroups}${grp('Pagas',paid)}${nd}
     ${!dated.length&&!nodue.length?`<section class="panel"><div class="empty">${ic('calendar')}<b>Nenhuma conta com valor</b>Lance valores nas áreas para ver os vencimentos.</div></section>`:''}</div>`;
 }
@@ -725,7 +749,7 @@ const projVal = i => { const p=data.forecast.projected; return (p && Object.prot
 const repeatOf = i => { const r=data.forecast.repeat; return !(r && Object.prototype.hasOwnProperty.call(r,i.id)) || !!r[i.id]; };
 const r2 = n => Math.round(n*100)/100;
 function forecastCalc(){
-  const f=data.forecast, rate=(Number(f.rate)||0)/100, today=startOfToday(), cur=ymOf(today), ov=f.over||{};
+  const f=data.forecast, rate=(Number(f.rate)||0)/100, today=refDay(), cur=ymOf(today), ov=f.over||{};
   const rt=(rate*100).toFixed(2).replace('.',',')+'%';
   let bal=Number(data.accountBalance)||0; const events=[], months=[], lines=[];
   for(let k=0;k<=f.months.length;k++){
@@ -753,9 +777,12 @@ function forecastCalc(){
     (f.extras||[]).forEach(x=>{ const d=parseISO(x.date), a=Number(x.amount)||0; if(!d||ymOf(d)!==bym||!a) return;
       ev.push({date:(k===0&&d<today)?today:d,label:x.label||'Lançamento extra',amount:x.type==='in'?a:-a,kind:x.type==='in'?'in':'out'}); });
     ev.sort((a,b)=>a.date-b.date||(a.kind==='in'?-1:0)-(b.kind==='in'?-1:0));
-    const opening=bal; let interest=0, income=0, expenses=0;
+    if(k===0&&data.carry<0){ const from=monthLabel(monthBase(-1)).toLowerCase(), ci=carryInterest();
+      if(ci>0) ev.unshift({date:base,label:`Juros ${rt} sobre o saldo de ${from}`,amount:-ci,kind:'interest'});
+      ev.unshift({date:base,label:`Saldo negativo de ${from}`,amount:data.carry,kind:'carry'}); }
+    const opening=k===0?r2(bal+(data.carry||0)):bal; let interest=k===0?carryInterest():0, income=0, expenses=0;
     if(k>=1&&bal<0){ interest=r2(-bal*rate); ev.unshift({date:base,label:`Juros ${rt} sobre o saldo negativo`,amount:-interest,kind:'interest'}); }
-    ev.forEach(e=>{ bal=r2(bal+e.amount); e.balance=bal; e.k=k; if(e.kind==='in') income+=e.amount; else if(e.kind!=='interest') expenses+=-e.amount; });
+    ev.forEach(e=>{ bal=r2(bal+e.amount); e.balance=bal; e.k=k; if(e.kind==='in') income+=e.amount; else if(e.kind!=='interest'&&e.kind!=='carry') expenses+=-e.amount; });
     months.push({k,label:monthLabel(base),short:cap(MON(base))+(y!==today.getFullYear()?'/'+String(y).slice(2):''),opening,interest,income:r2(income),expenses:r2(expenses),closing:bal});
     events.push(...ev);
   }
@@ -774,7 +801,7 @@ function fcChart(rows){
 }
 function salaryCardHTML(){
   const rd=parseISO(data.revenueDate), v=Number(data.expectedRevenue)||0; if(!rd||v<=0) return '';
-  const today=startOfToday(), rk=Math.max(0,ymOf(rd)-ymOf(today)), fc=forecastCalc(); if(rk>=fc.months.length) return '';
+  const today=refDay(), rk=Math.max(0,ymOf(rd)-ymOf(today)), fc=forecastCalc(); if(rk>=fc.months.length) return '';
   const rdate=rd<today?today:rd, isSal=e=>e.kind==='in'&&e.label==='Faturamento esperado';
   const evs=fc.events.filter(e=>e.k<=rk), upto=evs.filter(e=>e.date<=rdate&&!isSal(e)), after=evs.filter(e=>e.date>rdate);
   const sum=a=>a.reduce((t,e)=>t+e.amount,0), A=sum(upto), cash=Number(data.accountBalance)||0, S1=r2(cash+A+v);
@@ -784,7 +811,7 @@ function salaryCardHTML(){
   const row=(l,sub,val,cls,tot)=>`<div class="wfr ${tot?'tot':''}"><span>${l}${sub?`<small>${sub}</small>`:''}</span><b class="${cls}">${val}</b></div>`;
   return `<section class="panel"><h2>Depois do salário</h2><p class="sub">Receber ${fmt(v)} em ${fmtDate(rdate)} e pagar tudo o que ainda vem até o fim do mês.</p><div class="wf">
     ${row('Caixa hoje','',fmt(cash),cash<0?'neg':'')}
-    ${row('Compromissos até o recebimento',upto.filter(e=>e.amount<0).length+' lançamentos (inclui juros)','− '+fmt(Math.abs(A)),'neg')}
+    ${row('Compromissos até o recebimento',upto.filter(e=>e.amount<0).length+(data.carry<0?' lançamentos (inclui o mês anterior e juros)':' lançamentos (inclui juros)'),'− '+fmt(Math.abs(A)),'neg')}
     ${row('Salário líquido','+ '+fmtDate(rdate),'+ '+fmt(v),'pos')}
     ${row('Saldo logo após o salário','',fmt(S1),S1<0?'neg':'pos',1)}
     ${row('Compromissos depois do salário',aOut.length+' lançamentos até o fim do mês','− '+fmt(Math.abs(sum(aOut))),'neg')}
@@ -811,7 +838,7 @@ function forecastOut(){
     <div style="margin-top:16px">${salaryCardHTML()}</div>
     <section class="panel" style="margin-top:16px"><h2>Saldo final por mês</h2><p class="sub">Verde: sobra. Vermelho: déficit levado para o mês seguinte com juros.</p>${fcChart(months)}</section>
     <div class="mcards">${months.map(m=>`<article class="mcard"><div class="mh"><b>${esc(m.label)}</b>${m.k===0?'<span class="tag">Mês atual</span>':''}</div><dl>
-      <dt>${m.k===0?'Saldo em conta':'Saldo anterior'}</dt><dd class="${m.opening<0?'neg':''}">${fmt(m.opening)}</dd>
+      <dt>${m.k===0&&!(data.carry<0)?'Saldo em conta':'Saldo anterior'}</dt><dd class="${m.opening<0?'neg':''}">${fmt(m.opening)}</dd>
       ${m.interest>0?`<dt>Juros (${rt})</dt><dd class="neg">− ${fmt(m.interest)}</dd>`:''}
       <dt>Recebimentos</dt><dd>${fmt(m.income)}</dd><dt>Despesas</dt><dd>− ${fmt(m.expenses)}</dd></dl>
       <div class="mf"><span>Saldo final</span><b class="${m.closing>=0?'pos':'neg'}">${fmt(m.closing)}</b></div></article>`).join('')}</div>
@@ -840,7 +867,7 @@ function fcExtrasHTML(){
 }
 const refreshFc = () => { const o=$('#fc-out'); if(o) o.innerHTML=forecastOut(); };
 function forecastView(){
-  const f=data.forecast, today=startOfToday();
+  const f=data.forecast, today=refDay();
   const months=f.months.map((m,idx)=>{ const base=new Date(today.getFullYear(),today.getMonth()+idx+1,1), lastRow=idx===f.months.length-1;
     return `<div class="mrow"><span class="ml">${esc(monthLabel(base))}</span>
       <label class="due" style="border-color:var(--line)"><span>dia</span><input inputmode="numeric" maxlength="2" aria-label="Dia do recebimento" data-f="fc-day" data-m="${m.id}" value="${m.day}" autocomplete="off" enterkeyhint="done"></label>
@@ -851,7 +878,7 @@ function forecastView(){
       ${d?`<button class="rep" data-action="toggle-repeat" data-i="${i.id}" aria-pressed="${repeatOf(i)}">${repeatOf(i)?'Repete todo mês':'Só uma vez'}</button>`:''}</small></div>
       <label class="mwrap"><span>R$</span><input inputmode="decimal" aria-label="Valor nos meses seguintes de ${esc(i.name)}" data-f="fc-proj" data-i="${i.id}" value="${fmtIn(projVal(i))}" placeholder="0,00" autocomplete="off" enterkeyhint="done"></label></div>`; }).join('')}</details>`).join('');
   return `<div class="view"><div class="sec-title"><h2>Previsão</h2></div>
-    <p class="hint">Fluxo de caixa dia a dia, a partir de hoje. O mês atual usa os valores e datas das áreas. Se o saldo fecha o mês negativo, o déficit entra no mês seguinte com juros. Se sobra, a sobra segue.</p>
+    <p class="hint">Fluxo de caixa dia a dia, a partir do mês em uso. O mês atual usa os valores e datas das áreas. Se o saldo fecha o mês negativo, o déficit entra no mês seguinte com juros. Se sobra, a sobra segue.</p>
     <div id="fc-out">${forecastOut()}</div>
     <section class="panel" style="margin-top:16px"><h2>Premissas</h2><p class="sub">Altere e o resultado acima recalcula na hora.</p>
       <label class="mwrap" style="max-width:300px;border-color:var(--line)"><span>Juros do abatimento</span><input inputmode="decimal" aria-label="Juros do abatimento em porcentagem" data-f="fc-rate" value="${fmtIn(f.rate)}" autocomplete="off" enterkeyhint="done"><span>%</span></label>
@@ -875,6 +902,25 @@ function historyView(){
     ${cards ? `<div class="hist">${cards}</div>` : `<section class="panel"><div class="empty">${ic('history')}<b>Nenhum mês fechado ainda</b>Ao fechar o mês, uma cópia do extrato fica guardada aqui.</div></section>`}</div>`;
 }
 
+/* vira o mês: contas mensais ganham a data nova, avulsas vencidas saem (ficam no extrato), déficit ou sobra segue */
+function rollMonth(final, carry){
+  try { localStorage.setItem(KEY+'_backup_fechamento', JSON.stringify(data)); } catch(e){}
+  const f=data.forecast, old=activeYm(), base=monthBase(1), ym=old+1, y=base.getFullYear(), mo=base.getMonth();
+  data.sections.forEach(sc=>{ sc.items=sc.items.filter(i=>{
+    const dt=parseISO(i.due), u=parseISO(i.until), key=i.id+'|'+ym, has=Object.prototype.hasOwnProperty.call(f.over,key), ov=has?Number(f.over[key])||0:null;
+    if(u&&ymOf(u)<ym) return false;
+    if(dt&&ymOf(dt)>old){ if(has&&ymOf(dt)===ym) i.value=ov; return true; }
+    if(dt&&!repeatOf(i)) return false;
+    const v=has?ov:projVal(i); if(dt&&v<=0) return false;
+    i.value=v; i.paid=false; delete i.settled; if(dt) i.due=toISO(clampDay(y,mo,dt.getDate()));
+    return true; }); });
+  Object.keys(f.over).forEach(k=>{ if(+k.split('|').pop()<=ym) delete f.over[k]; });
+  const rd=parseISO(data.revenueDate), m=f.months.shift();
+  if(!rd||ymOf(rd)<=old){ data.expectedRevenue=m?m.income:0; data.revenueDate=toISO(clampDay(y,mo,m?m.day:30)); }
+  else if(m&&m.income>0) f.extras.push({id:uid('x'),date:toISO(clampDay(y,mo,m.day)),label:'Recebimento previsto',amount:m.income,type:'in'});
+  data.accountBalance=Math.max(0,final); data.carry=final<0&&carry?final:0;
+  data.month=y+'-'+String(mo+1).padStart(2,'0'); delete data.pend;
+}
 function render(top=true){
   if(!['overview','history','due','forecast'].includes(view) && !findSec(view)) view='overview';
   renderTabs();
@@ -922,14 +968,23 @@ function act(a, el){
     case 'toggle-repeat': { const i=findItem(d.i); if(i){ data.forecast.repeat[i.id]=!repeatOf(i); persist();
       el.setAttribute('aria-pressed',repeatOf(i)); el.textContent=repeatOf(i)?'Repete todo mês':'Só uma vez'; const o=$('#fc-out'); if(o) o.innerHTML=forecastOut(); } break; }
     case 'del-month': data.forecast.months=data.forecast.months.filter(m=>m.id!==d.m); persist(); render(false); break;
+    case 'keep-month': delete data.pend; persist(); render(false); break;
+    case 'clear-carry': { const c=data.carry; data.carry=0; persist(); render(false); toast('Saldo do mês anterior quitado',()=>{ data.carry=c; }); break; }
     case 'close-month': {
-      const l=new Date().toLocaleDateString('pt-BR',{month:'long',year:'numeric'});
-      modal(`<h3>Fechar o mês</h3><p>Guarda uma cópia do extrato atual no histórico. Os lançamentos do mês atual continuam editáveis.</p><input class="field" id="m-label" value="${esc(l.charAt(0).toUpperCase()+l.slice(1))}" aria-label="Nome do extrato"><div class="acts"><button class="btn ghost" data-action="close">Cancelar</button><button class="btn solid" data-action="confirm-close">Salvar extrato</button></div>`); break; }
+      const T=totals(), l=monthBase().toLocaleDateString('pt-BR',{month:'long',year:'numeric'}), nx=esc(monthLabel(monthBase(1)).toLowerCase());
+      const open=data.sections.flatMap(x=>x.items).filter(i=>parseISO(i.due)&&inCurrent(i)&&!i.paid&&i.value>0);
+      modal(`<h3>Ir para ${nx}</h3><p>${data.pend?'O extrato já está salvo.':'Guarda o extrato e avança a tela.'} As contas mensais passam para ${nx} e as que eram só uma vez saem da lista.</p>
+        ${open.length?`<p><b>Sem marcação de paga:</b> ${open.map(i=>`${esc(i.name)} (${dm(parseISO(i.due))}, ${fmt(i.value)})`).join('; ')}.</p>`:''}
+        ${data.pend?'':`<input class="field" id="m-label" value="${esc(cap(l))}" aria-label="Nome do extrato">`}
+        ${T.final<0?`<p>O mês termina com ${fmt(T.final)}. Esse valor já foi pago?</p><div class="acts" style="flex-direction:column;align-items:stretch">
+          <button class="btn solid" data-action="confirm-close" data-carry="1">Não, levar para ${nx} com juros</button>
+          <button class="btn ghost" data-action="confirm-close" data-carry="0">Sim, começar ${nx} do zero</button><button class="btn ghost" data-action="close">Cancelar</button></div>`
+        :`<div class="acts"><button class="btn ghost" data-action="close">Cancelar</button><button class="btn solid" data-action="confirm-close">Fechar o mês</button></div>`}`); break; }
     case 'confirm-close': {
-      const T=totals(), name=($('#m-label').value||'').trim()||'Mês fechado';
-      history.unshift({id:uid('history'),monthName:name,closedAt:new Date().toLocaleDateString('pt-BR'),accountBalance:data.accountBalance,expectedRevenue:data.expectedRevenue,totalExpenses:T.exp,balance:T.final,sections:clone(data.sections)});
-      data.sections.forEach(x=>x.items.forEach(i=>{ if(!i.settled) i.paid=false; }));
-      persist(); closeModal(); view='history'; render(); toast(`Extrato “${name}” salvo`); break; }
+      const T=totals(), snap=clone(data), hsnap=clone(history);
+      if(!data.pend) history.unshift({id:uid('history'),monthName:($('#m-label').value||'').trim()||'Mês fechado',closedAt:new Date().toLocaleDateString('pt-BR'),accountBalance:data.accountBalance,expectedRevenue:data.expectedRevenue,totalExpenses:T.exp,balance:T.final,sections:clone(data.sections)});
+      rollMonth(T.final, d.carry!=='0');
+      persist(); closeModal(); view='overview'; render(); toast(`Agora em ${monthLabel(monthBase()).toLowerCase()}`,()=>{ data=snap; history=hsnap; }); break; }
     case 'open-hist': {
       const h=history.find(x=>x.id===d.h); if(!h) break;
       modal(`<h3>${esc(h.monthName)}</h3><p style="margin-bottom:6px">Fechado em ${esc(h.closedAt)} · Saldo final <b class="${h.balance>=0?'pos':'neg'}">${fmt(h.balance)}</b></p>
@@ -942,7 +997,7 @@ function act(a, el){
       const blob=new Blob([JSON.stringify({data,history},null,2)],{type:'application/json'}), a2=document.createElement('a');
       a2.href=URL.createObjectURL(blob); a2.download=`financas-dr-${new Date().toISOString().slice(0,10)}.json`; a2.click(); setTimeout(()=>URL.revokeObjectURL(a2.href),1000); toast('Backup exportado'); break; }
     case 'import': $('#importer').click(); break;
-    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); data.v=7; if(Array.isArray(pendingImport.history)) history=pendingImport.history; pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
+    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); if(Array.isArray(pendingImport.history)) history=pendingImport.history; if((data.v||1)<8) migrate8(data,history); pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
   }
 }
 document.addEventListener('click', e=>{
