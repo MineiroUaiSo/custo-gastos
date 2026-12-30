@@ -383,7 +383,7 @@ const CARD_GRAD = [
 /* ---------- Dados ---------- */
 const KEY='financas_dr_pages_v1', HKEY='financas_dr_pages_history_v1';
 const INITIAL = {
-  v: 9,
+  v: 10,
   month: '2026-12',
   carry: 0,
   accountBalance: 0,
@@ -397,7 +397,7 @@ const INITIAL = {
       {id:'m3',income:24000,day:30}],
     projected: {'card-3':689,'card-4':900,'card-5':0,'card-6':900},
     repeat: {'debt-1':true,'card-8':false,'card-9':false},
-    over: {},
+    over: {'card-1|24324':1543.38,'card-2|24324':136.11}, // 24324 = janeiro/2027 (ano*12+mês)
     extras: []
   },
   sections: [
@@ -417,13 +417,13 @@ const INITIAL = {
     {id:'section-cards',title:'Cartões',icon:'credit-card',items:[
       {id:'card-1',name:'BB (3 cartões)',value:2389.75,due:'2026-12-28'},
       {id:'card-2',name:'BrasilCard',value:172.28,due:'2026-12-28'},
-      {id:'card-3',name:'BV',value:526.79,due:'2027-01-20'},
-      {id:'card-4',name:'Sicoob empresa (boleto)',value:8746.34,due:'2027-01-22'},
+      {id:'card-3',name:'BV',value:804.54,due:'2027-01-20'},
+      {id:'card-4',name:'Sicoob empresa (boleto)',value:9999.72,due:'2027-01-22'},
       {id:'card-5',name:'Sicoob PF',value:9462.75,due:'2026-12-22',paid:true,settled:true},
       {id:'card-6',name:'Unicred',value:388.23,due:'2027-02-02'},
       {id:'card-7',name:'Cartão Compartilhado',value:1000,vari:true},
       {id:'card-8',name:'Mercado Pago',value:1326.58,due:'2027-01-18'},
-      {id:'card-9',name:'Sicoob PF (fatura 22/01)',value:39.71,due:'2027-01-22'}]},
+      {id:'card-9',name:'Sicoob PF (fatura 22/01)',value:684.37,due:'2027-01-22'}]},
     {id:'section-fixed',title:'Fixos',icon:'home',items:[
       {id:'fixed-1',name:'Água',value:100},
       {id:'fixed-2',name:'Luz',value:62.32},
@@ -503,6 +503,27 @@ const migrate9 = (d,h) => {
 if (data.v < 9) {
   try { localStorage.setItem(KEY+'_backup_v8', JSON.stringify(data)); } catch(e){}
   migrate9(data, history);
+}
+/* v10: faturas dos cartões de janeiro/2027. Se o item ainda está na fatura de dezembro, o valor entra como ajuste de janeiro e assume ao fechar o mês. */
+const JAN_CARDS = [ // [id, valor, vencimento]
+  ['card-1',1543.38,'2027-01-28'], // BB: 1.078,06 Fácil + 227,28 Universitário + 238,04 Agro
+  ['card-2',136.11,'2027-01-28'],
+  ['card-3',804.54,'2027-01-20'],
+  ['card-4',9999.72,'2027-01-22'], // Sicoob PJ: 17.176,59 - 7.176,87
+  ['card-6',388.23,'2027-02-02'],
+  ['card-9',684.37,'2027-01-22']];
+const migrate10 = d => {
+  const cards=d.sections.find(x=>x.id==='section-cards'), over=d.forecast.over;
+  if(cards && d.month<='2027-01') JAN_CARDS.forEach(([id,value,due])=>{
+    const src=INITIAL.sections.find(x=>x.id==='section-cards').items.find(i=>i.id===id), target=ymOf(parseISO(due)), key=id+'|'+target;
+    const i=cards.items.find(x=>x.id===id);
+    if(!i){ cards.items.push({...src,value,due}); return; }
+    const cur=parseISO(i.due);
+    if(cur&&ymOf(cur)<target) over[key]=value; else { i.value=value; delete over[key]; } });
+  d.v=10; return d; };
+if (data.v < 10) {
+  try { localStorage.setItem(KEY+'_backup_v9', JSON.stringify(data)); } catch(e){}
+  migrate10(data);
 }
 let view = 'overview';
 let pendingImport = null;
@@ -1025,7 +1046,7 @@ function act(a, el){
       const blob=new Blob([JSON.stringify({data,history},null,2)],{type:'application/json'}), a2=document.createElement('a');
       a2.href=URL.createObjectURL(blob); a2.download=`financas-dr-${new Date().toISOString().slice(0,10)}.json`; a2.click(); setTimeout(()=>URL.revokeObjectURL(a2.href),1000); toast('Backup exportado'); break; }
     case 'import': $('#importer').click(); break;
-    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); if(Array.isArray(pendingImport.history)) history=pendingImport.history; if((data.v||1)<8) migrate8(data,history); if(data.v<9) migrate9(data,history); pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
+    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); if(Array.isArray(pendingImport.history)) history=pendingImport.history; if((data.v||1)<8) migrate8(data,history); if(data.v<9) migrate9(data,history); if(data.v<10) migrate10(data); pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
   }
 }
 document.addEventListener('click', e=>{
