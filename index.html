@@ -571,8 +571,11 @@ const totals = () => {
   let xin=0, xout=0; data.forecast.extras.forEach(x=>{ const d=parseISO(x.date); if(d&&ymOf(d)===activeYm()){ if(x.type==='in') xin+=x.amount; else xout+=x.amount; } });
   const debt = carryInterest()-(data.carry||0), out = exp+xout+debt;
   const res = (Number(data.accountBalance)||0)+(revNow?(Number(data.expectedRevenue)||0):0)+xin;
-  const close=r2(res-out), ah=ahead(0), all=out+ah.sum;
-  return {exp,res,xin,xout,debt,close,ah,final:r2(close-ah.sum),commit: res>0 ? all/res*100 : (all>0?100:0)};
+  const close=r2(res-out), rk=payK();
+  // salário só em mês seguinte: mostra o fim do mês em que ele entra, com o mês em uso pago em dia
+  if(rk>0){ const m=forecastCalc(rk).months[rk], inn=r2(Math.max(0,m.opening)+m.income), due=r2(m.expenses+m.interest+Math.max(0,-m.opening));
+    return {exp,res,xin,xout,debt,close,m,final:m.closing,commit:inn>0?due/inn*100:(due>0?100:0)}; }
+  return {exp,res,xin,xout,debt,close,m:null,final:close,commit: res>0 ? out/res*100 : (out>0?100:0)};
 };
 const pct = (a,b) => b>0 ? (a/b*100) : 0;
 const pctTxt = n => n.toFixed(1).replace('.',',')+'%';
@@ -613,8 +616,10 @@ function bindText(k){
     case 'resource': return fmt(T.res);
     case 'commit': return pctTxt(T.commit);
     case 'pct': return pctTxt(pct(secTotal(findSec(a)),T.exp));
-    case 'verdict': { const mn=monthLabel(monthBase()), a=T.ah;
-      return `${mn} fecha com ${fmt(T.close)}.`+(a.sum>0?` Depois disso ainda vencem ${fmt(a.sum)} ${a.next?`antes de você receber de novo, em ${dm(a.next.date)}`:'no mês seguinte'}.`:''); }
+    case 'verdict': { const m=T.m;
+      if(!m) return T.res<=0 ? 'Informe o saldo em conta e o faturamento para ver o resultado do mês.' : `Recursos de ${fmt(T.res)}, já descontadas todas as contas do mês.`;
+      return `Entram ${fmt(m.income)} e saem ${fmt(r2(m.expenses+m.interest))} em ${m.label.toLowerCase()}.`+(m.opening>0?` Sobram ${fmt(m.opening)} de antes.`:'')+(settles()&&T.close<0?` Contas de ${monthLabel(monthBase()).toLowerCase()} consideradas pagas em dia.`:''); }
+    case 'heroLab': return `Saldo ao fim de ${T.m?T.m.label:monthLabel(monthBase())}, tudo pago em dia`;
     case 'sub': return fmt(secTotal(findSec(a)));
     case 'share': return pctTxt(pct(secTotal(findSec(a)),T.exp))+' das despesas';
     case 'nav': { const s=findSec(a); return s ? (s.title||'Sem nome') : ''; }
@@ -638,7 +643,6 @@ function updateLive(){
   $$('[data-emptyleg]').forEach(el=>el.hidden=T.exp>0);
   $$('[data-donut]').forEach(el=>{ el.innerHTML=donut(); });
   $$('[data-cc]').forEach(el=>{ const i=findItem(el.dataset.cc); if(i) el.querySelector('.cc-st').className='cc-st '+dueInfo(i).cls; });
-  $$('[data-ahead]').forEach(el=>{ el.innerHTML=aheadHTML(T.ah); });
   $$('[data-salary]').forEach(el=>{ el.innerHTML=salaryCardHTML(); });
   $$('[data-pos]').forEach(el=>{ el.classList.toggle('neg',T.final<0); el.classList.toggle('pos',T.final>=0); });
 }
@@ -673,7 +677,7 @@ function overview(){
   return `<div class="view">${banner}
     <section class="hero">
       <div class="hero-grid"><div>
-        <div class="eyebrow">Saldo até receber de novo</div>
+        <div class="eyebrow" data-bind="heroLab"></div>
         <div class="big ${T.final<0?'neg':''}" data-sign data-bind="final"></div>
         <div class="verdict" data-bind="verdict"></div></div>
         <button class="btn primary" data-action="close-month">${ic('check')} Fechar mês</button>
@@ -693,7 +697,6 @@ function overview(){
       <div class="kpi"><div class="lab">Despesas do mês <span style="background:#fff0f3;color:var(--neg)">${ic('up')}</span></div><div class="v neg" data-bind="expenses"></div></div>
     </div>
     ${carry}
-    <div data-ahead></div>
     <div data-salary style="margin-bottom:16px"></div>
     <div class="grid2">
       <section class="panel"><h2>Para onde vai o dinheiro</h2><p class="sub">Distribuição das despesas por área</p>
@@ -801,11 +804,10 @@ function dueView(){
 const projVal = i => { const p=data.forecast.projected; return (p && Object.prototype.hasOwnProperty.call(p,i.id)) ? (Number(p[i.id])||0) : (Number(i.value)||0); };
 const repeatOf = i => { const r=data.forecast.repeat; return !(r && Object.prototype.hasOwnProperty.call(r,i.id)) || !!r[i.id]; };
 const r2 = n => Math.round(n*100)/100;
-/* o que vence depois do mês k e antes do próximo recebimento */
-function ahead(k){
-  const evs=forecastCalc(k+1).events.filter(e=>e.k===k+1), n=evs.findIndex(e=>e.kind==='in'), list=n<0?evs:evs.slice(0,n);
-  return {list,sum:r2(-list.reduce((a,e)=>a+e.amount,0)),next:n<0?null:evs[n]};
-}
+/* em quantos meses entra o próximo salário (0 = no mês em uso) */
+const payK = () => { const rd=parseISO(data.revenueDate); return rd&&(Number(data.expectedRevenue)||0)>0 ? Math.max(0,ymOf(rd)-activeYm()) : 0; };
+/* sem salário no mês em uso nem dívida trazida: as contas dele contam como pagas em dia, sem virar déficit com juros */
+const settles = () => payK()>0 && !(data.carry<0);
 function forecastCalc(minK=0){
   const f=data.forecast, rate=(Number(f.rate)||0)/100, today=refDay(), cur=ymOf(today), ov=f.over||{};
   const rt=(rate*100).toFixed(2).replace('.',',')+'%';
@@ -841,7 +843,8 @@ function forecastCalc(minK=0){
     const opening=k===0?r2(bal+(data.carry||0)):bal; let interest=k===0?carryInterest():0, income=0, expenses=0;
     if(k>=1&&bal<0){ interest=r2(-bal*rate); ev.unshift({date:base,label:`Juros ${rt} sobre o saldo negativo`,amount:-interest,kind:'interest'}); }
     ev.forEach(e=>{ bal=r2(bal+e.amount); e.balance=bal; e.k=k; if(e.kind==='in') income+=e.amount; else if(e.kind!=='interest'&&e.kind!=='carry') expenses+=-e.amount; });
-    months.push({k,label:monthLabel(base),short:cap(MON(base))+(y!==today.getFullYear()?'/'+String(y).slice(2):''),opening,interest,income:r2(income),expenses:r2(expenses),closing:bal});
+    let settled=false; if(k===0&&bal<0&&settles()){ settled=true; bal=0; ev.length=0; }
+    months.push({k,settled,label:monthLabel(base),short:cap(MON(base))+(y!==today.getFullYear()?'/'+String(y).slice(2):''),opening,interest,income:r2(income),expenses:r2(expenses),closing:bal});
     events.push(...ev);
   }
   return {events,months,rt,lines};
@@ -857,31 +860,24 @@ function fcChart(rows){
       <text x="${cx}" y="${H-12}" text-anchor="middle" font-size="11" font-weight="600" fill="#5f6b85">${esc(String(r.label).replace(' de ','/').slice(0,10))}</text>`; });
   return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Saldo final por mês"><line x1="0" x2="${W}" y1="${y0}" y2="${y0}" stroke="#d5dbe8" stroke-dasharray="4 4"/>${g}</svg>`;
 }
-function aheadHTML(a){
-  if(!a.list.length) return '';
-  return `<section class="panel turn"><h2>Vence antes de receber de novo</h2><p class="sub">${a.next?`Contas de ${esc(monthLabel(a.next.date).toLowerCase())} que chegam antes do recebimento de ${dm(a.next.date)}.`:'Contas do mês seguinte (sem recebimento previsto).'} Já descontadas do saldo no topo.</p><div class="wf">
-    ${a.list.map(e=>`<div class="wfr"><span>${esc(e.label)}<small>${dm(e.date)}</small></span><b class="neg nw">− ${fmt(-e.amount)}</b></div>`).join('')}
-    <div class="wfr tot"><span>Total</span><b class="neg nw">− ${fmt(a.sum)}</b></div></div></section>`;
-}
 function salaryCardHTML(){
   const rd=parseISO(data.revenueDate), v=Number(data.expectedRevenue)||0; if(!rd||v<=0) return '';
-  const today=refDay(), rk=Math.max(0,ymOf(rd)-ymOf(today)), fc=forecastCalc(); if(rk>=fc.months.length) return ''; const ah=ahead(rk);
+  const today=refDay(), rk=Math.max(0,ymOf(rd)-ymOf(today)), fc=forecastCalc(); if(rk>=fc.months.length) return '';
   const rdate=rd<today?today:rd, isSal=e=>e.kind==='in'&&e.label==='Faturamento esperado';
-  const evs=fc.events.filter(e=>e.k<=rk), upto=evs.filter(e=>e.date<=rdate&&!isSal(e)), after=evs.filter(e=>e.date>rdate);
-  const sum=a=>a.reduce((t,e)=>t+e.amount,0), A=sum(upto), cash=Number(data.accountBalance)||0, S1=r2(cash+A+v);
+  const st=fc.months[0].settled, evs=fc.events.filter(e=>e.k<=rk), upto=evs.filter(e=>e.date<=rdate&&!isSal(e)), after=evs.filter(e=>e.date>rdate);
+  const sum=a=>a.reduce((t,e)=>t+e.amount,0), A=sum(upto), cash=st?0:Number(data.accountBalance)||0, S1=r2(cash+A+v);
   const aOut=after.filter(e=>e.amount<0), aIn=after.filter(e=>e.amount>0), end=fc.months[rk].closing;
   const post=evs.filter(e=>e.date>=rdate&&!isSal(e)&&e.k===rk), low=[{balance:S1,date:rdate}].concat(post).reduce((a,e)=>e.balance<a.balance?e:a);
   let loan=0,loanN=0; data.sections.forEach(sc=>sc.items.forEach(i=>{ const u=parseISO(i.until); if(!u||i.paid&&i.settled) return; const left=ymOf(u)-(ymOf(today)+rk); if(left>0){ loanN+=left; loan+=left*(Number(i.value)||0); } }));
   const row=(l,sub,val,cls,tot)=>`<div class="wfr ${tot?'tot':''}"><span>${l}${sub?`<small>${sub}</small>`:''}</span><b class="${cls}">${val}</b></div>`;
   return `<section class="panel"><h2>Depois do salário</h2><p class="sub">Receber ${fmt(v)} em ${fmtDate(rdate)} e pagar tudo o que ainda vem até o fim do mês.</p><div class="wf">
-    ${row('Caixa hoje','',fmt(cash),cash<0?'neg':'')}
-    ${row('Compromissos até o recebimento',upto.filter(e=>e.amount<0).length+(data.carry<0?' lançamentos (inclui o mês anterior e juros)':' lançamentos (inclui juros)'),'− '+fmt(Math.abs(A)),'neg')}
+    ${row(st?'Saldo inicial':'Caixa hoje',st?esc(monthLabel(monthBase()))+' pago em dia':'',fmt(cash),cash<0?'neg':'')}
+    ${row('Compromissos até o recebimento',upto.filter(e=>e.amount<0).length+(data.carry<0?' lançamentos (inclui o mês anterior e juros)':' lançamentos'),'− '+fmt(Math.abs(A)),'neg')}
     ${row('Salário líquido','+ '+fmtDate(rdate),'+ '+fmt(v),'pos')}
     ${row('Saldo logo após o salário','',fmt(S1),S1<0?'neg':'pos',1)}
     ${row('Compromissos depois do salário',aOut.length+' lançamentos até o fim do mês','− '+fmt(Math.abs(sum(aOut))),'neg')}
     ${aIn.length?row('Outros recebimentos',aIn.map(e=>dm(e.date)).join(', '),'+ '+fmt(sum(aIn)),'pos'):''}
-    ${row('Saldo no fim do mês','',fmt(end),end<0?'neg':'pos',1)}
-    ${ah.sum>0?row('Vence antes de receber de novo',ah.next?'até '+dm(ah.next.date):'mês seguinte','− '+fmt(ah.sum),'neg')+row('Saldo até receber de novo','',fmt(r2(end-ah.sum)),end-ah.sum<0?'neg':'pos',1):''}</div>
+    ${row('Saldo no fim do mês','',fmt(end),end<0?'neg':'pos',1)}</div>
     <p class="hint" style="margin-top:12px">${S1<0?`Atenção: mesmo com o salário a conta continua no vermelho (${fmt(S1)}). `:''}Menor saldo depois do salário: ${fmt(low.balance)} em ${fmtDate(low.date)}.${loanN?` Empréstimo: ainda restam ${loanN} parcelas (${fmt(loan)}) depois deste mês.`:''}</p></section>`;
 }
 function forecastOut(){
@@ -902,7 +898,7 @@ function forecastOut(){
       <div class="big ${last.closing<0?'neg':''}">${fmt(last.closing)}</div><div class="verdict">${parts.join(' ')}</div></section>
     <div style="margin-top:16px">${salaryCardHTML()}</div>
     <section class="panel" style="margin-top:16px"><h2>Saldo final por mês</h2><p class="sub">Verde: sobra. Vermelho: déficit levado para o mês seguinte com juros.</p>${fcChart(months)}</section>
-    <div class="mcards">${months.map(m=>`<article class="mcard"><div class="mh"><b>${esc(m.label)}</b>${m.k===0?'<span class="tag">Mês atual</span>':''}</div><dl>
+    <div class="mcards">${months.map(m=>`<article class="mcard"><div class="mh"><b>${esc(m.label)}</b>${m.k===0?`<span class="tag">${m.settled?'Pago em dia':'Mês atual'}</span>`:''}</div><dl>
       <dt>${m.k===0&&!(data.carry<0)?'Saldo em conta':'Saldo anterior'}</dt><dd class="${m.opening<0?'neg':''}">${fmt(m.opening)}</dd>
       ${m.interest>0?`<dt>Juros (${rt})</dt><dd class="neg">− ${fmt(m.interest)}</dd>`:''}
       <dt>Recebimentos</dt><dd>${fmt(m.income)}</dd><dt>Despesas</dt><dd>− ${fmt(m.expenses)}</dd></dl>
@@ -1042,8 +1038,8 @@ function act(a, el){
         ${open.length?`<p><b>Sem marcação de paga:</b> ${open.map(i=>`${esc(i.name)} (${dm(parseISO(i.due))}, ${fmt(i.value)})`).join('; ')}.</p>`:''}
         ${data.pend?'':`<input class="field" id="m-label" value="${esc(cap(l))}" aria-label="Nome do extrato">`}
         ${T.close<0?`<p>O mês termina com ${fmt(T.close)}. Esse valor já foi pago?</p><div class="acts" style="flex-direction:column;align-items:stretch">
-          <button class="btn solid" data-action="confirm-close" data-carry="1">Não, levar para ${nx} com juros</button>
-          <button class="btn ghost" data-action="confirm-close" data-carry="0">Sim, começar ${nx} do zero</button><button class="btn ghost" data-action="close">Cancelar</button></div>`
+          <button class="btn solid" data-action="confirm-close" data-carry="0">Sim, começar ${nx} do zero</button>
+          <button class="btn ghost" data-action="confirm-close" data-carry="1">Não, levar para ${nx} com juros</button><button class="btn ghost" data-action="close">Cancelar</button></div>`
         :`<div class="acts"><button class="btn ghost" data-action="close">Cancelar</button><button class="btn solid" data-action="confirm-close">Fechar o mês</button></div>`}`); break; }
     case 'confirm-close': {
       const T=totals(), snap=clone(data), hsnap=clone(history);
