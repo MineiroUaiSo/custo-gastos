@@ -383,7 +383,7 @@ const CARD_GRAD = [
 /* ---------- Dados ---------- */
 const KEY='financas_dr_pages_v1', HKEY='financas_dr_pages_history_v1';
 const INITIAL = {
-  v: 11,
+  v: 12,
   month: '2026-12',
   carry: 0,
   accountBalance: 0,
@@ -411,12 +411,12 @@ const INITIAL = {
       {id:'car-1',name:'Gasolina (Deslocamentos)',value:360},
       {id:'car-2',name:'Manutenção / Revisão (Reserva)',value:100}]},
     {id:'section-debts',title:'Dívidas e Renegociações',icon:'alert',items:[
-      {id:'debt-1',name:'Compromisso Papai',value:4410,due:'2026-12-25'},
+      {id:'debt-1',name:'Compromisso Papai',value:4410,due:'2026-12-25',paid:true},
       {id:'debt-2',name:'Flores tios',value:70},
       {id:'debt-3',name:'Empréstimo (10x)',value:1048,due:'2027-02-01',until:'2027-11-01'}]},
     {id:'section-cards',title:'Cartões',icon:'credit-card',items:[
-      {id:'card-1',name:'BB (3 cartões)',value:2389.75,due:'2026-12-28'},
-      {id:'card-2',name:'BrasilCard',value:172.28,due:'2026-12-28'},
+      {id:'card-1',name:'BB (3 cartões)',value:2389.75,due:'2026-12-28',paid:true},
+      {id:'card-2',name:'BrasilCard',value:172.28,due:'2026-12-28',paid:true},
       {id:'card-3',name:'BV',value:804.54,due:'2027-01-20'},
       {id:'card-4',name:'Sicoob empresa (boleto)',value:9999.72,due:'2027-01-22'},
       {id:'card-5',name:'Sicoob PF',value:9462.75,due:'2026-12-22',paid:true,settled:true},
@@ -540,6 +540,14 @@ const migrate11 = d => {
 if (data.v < 11) {
   try { localStorage.setItem(KEY+'_backup_v10', JSON.stringify(data)); } catch(e){}
   migrate11(data);
+}
+/* v12: nada atrasado em dezembro: tudo o que venceu até 30/12/2026 fica marcado como pago (uma única vez) */
+const migrate12 = d => {
+  d.sections.forEach(x=>x.items.forEach(i=>{ if(parseISO(i.due)&&i.due<='2026-12-30') i.paid=true; }));
+  d.v=12; return d; };
+if (data.v < 12) {
+  try { localStorage.setItem(KEY+'_backup_v11', JSON.stringify(data)); } catch(e){}
+  migrate12(data);
 }
 let view = 'overview';
 let pendingImport = null;
@@ -1058,7 +1066,7 @@ function act(a, el){
       const blob=new Blob([JSON.stringify({data,history},null,2)],{type:'application/json'}), a2=document.createElement('a');
       a2.href=URL.createObjectURL(blob); a2.download=`financas-dr-${new Date().toISOString().slice(0,10)}.json`; a2.click(); setTimeout(()=>URL.revokeObjectURL(a2.href),1000); toast('Backup exportado'); break; }
     case 'import': $('#importer').click(); break;
-    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); if(Array.isArray(pendingImport.history)) history=pendingImport.history; if((data.v||1)<8) migrate8(data,history); if(data.v<9) migrate9(data,history); if(data.v<10) migrate10(data); if(data.v<11) migrate11(data); pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
+    case 'confirm-import': if(pendingImport){ data=normalize(pendingImport.data); if(data.v===5) migrate6(data); if(Array.isArray(pendingImport.history)) history=pendingImport.history; if((data.v||1)<8) migrate8(data,history); if(data.v<9) migrate9(data,history); if(data.v<10) migrate10(data); if(data.v<11) migrate11(data); if(data.v<12) migrate12(data); pendingImport=null; persist(); closeModal(); view='overview'; render(); toast('Backup importado'); } break;
   }
 }
 document.addEventListener('click', e=>{
