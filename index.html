@@ -250,6 +250,8 @@ body{overflow-x:hidden}
 
 .wfr b,.nw{white-space:nowrap}.turn{margin-bottom:16px}.turn .btn{margin:10px 8px 0 0}.xin{display:block;color:var(--ink-3);font-size:12px;margin-top:4px}
 
+.wfd{padding:0 0 10px}.wfd summary{cursor:pointer;font-size:12.5px;font-weight:650;color:var(--accent);padding:6px 0}.wfd .trow{padding:6px 0}
+
 /* History */
 .hist{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))}
 .h-card{background:var(--surface);border:1px solid var(--line);border-radius:var(--r);padding:20px;box-shadow:var(--shadow);text-align:left;transition:.15s;display:block;width:100%}
@@ -653,7 +655,7 @@ function updateLive(){
   $$('[data-emptyleg]').forEach(el=>el.hidden=T.exp>0);
   $$('[data-donut]').forEach(el=>{ el.innerHTML=donut(); });
   $$('[data-cc]').forEach(el=>{ const i=findItem(el.dataset.cc); if(i) el.querySelector('.cc-st').className='cc-st '+dueInfo(i).cls; });
-  $$('[data-salary]').forEach(el=>{ el.innerHTML=salaryCardHTML(); });
+  $$('[data-salary]').forEach(el=>{ const o=$$('.wfd',el).map(d=>d.open); el.innerHTML=salaryCardHTML(); $$('.wfd',el).forEach((d,n)=>{ d.open=!!o[n]; }); });
   $$('[data-pos]').forEach(el=>{ el.classList.toggle('neg',T.final<0); el.classList.toggle('pos',T.final>=0); });
 }
 
@@ -880,12 +882,13 @@ function salaryCardHTML(){
   const post=evs.filter(e=>e.date>=rdate&&!isSal(e)&&e.k===rk), low=[{balance:S1,date:rdate}].concat(post).reduce((a,e)=>e.balance<a.balance?e:a);
   let loan=0,loanN=0; data.sections.forEach(sc=>sc.items.forEach(i=>{ const u=parseISO(i.until); if(!u||i.paid&&i.settled) return; const left=ymOf(u)-(ymOf(today)+rk); if(left>0){ loanN+=left; loan+=left*(Number(i.value)||0); } }));
   const row=(l,sub,val,cls,tot)=>`<div class="wfr ${tot?'tot':''}"><span>${l}${sub?`<small>${sub}</small>`:''}</span><b class="${cls}">${val}</b></div>`;
+  const items=l=>l.length?`<details class="wfd"><summary>Ver os lançamentos</summary>${l.map(e=>`<div class="trow"><span class="td">${dm(e.date)}</span><span class="tn">${esc(e.label)}</span><span class="tv"><b class="neg nw">− ${fmt(-e.amount)}</b></span></div>`).join('')}</details>`:'';
   return `<section class="panel"><h2>Previsão de ${esc(monthLabel(rdate).toLowerCase())}</h2><p class="sub">Receber ${fmt(v)} em ${fmtDate(rdate)} e pagar tudo o que ainda vem até o fim do mês.</p><div class="wf">
     ${row(st?'Saldo inicial':'Caixa hoje',st?esc(monthLabel(monthBase()))+' todo pago':'',fmt(cash),cash<0?'neg':'')}
-    ${row('Compromissos até o recebimento',upto.filter(e=>e.amount<0).length+(data.carry<0?' lançamentos (inclui o mês anterior e juros)':' lançamentos'),'− '+fmt(Math.abs(A)),'neg')}
+    ${row('Compromissos até o recebimento',upto.filter(e=>e.amount<0).length+(data.carry<0?' lançamentos (inclui o mês anterior e juros)':' lançamentos'),'− '+fmt(Math.abs(A)),'neg')}${items(upto.filter(e=>e.amount<0))}
     ${row('Salário líquido','+ '+fmtDate(rdate),'+ '+fmt(v),'pos')}
     ${row('Saldo logo após o salário','',fmt(S1),S1<0?'neg':'pos',1)}
-    ${row('Compromissos depois do salário',aOut.length+' lançamentos até o fim do mês','− '+fmt(Math.abs(sum(aOut))),'neg')}
+    ${row('Compromissos depois do salário',aOut.length+' lançamentos até o fim do mês','− '+fmt(Math.abs(sum(aOut))),'neg')}${items(aOut)}
     ${aIn.length?row('Outros recebimentos',aIn.map(e=>dm(e.date)).join(', '),'+ '+fmt(sum(aIn)),'pos'):''}
     ${row('Saldo no fim do mês','',fmt(end),end<0?'neg':'pos',1)}</div>
     <p class="hint" style="margin-top:12px">${S1<0?`Atenção: mesmo com o salário a conta continua no vermelho (${fmt(S1)}). `:''}Menor saldo depois do salário: ${fmt(low.balance)} em ${fmtDate(low.date)}.${loanN?` Empréstimo: ainda restam ${loanN} parcelas (${fmt(loan)}) depois deste mês.`:''}</p></section>`;
